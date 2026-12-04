@@ -52,14 +52,12 @@ class RipSymbolizationTests(unittest.TestCase):
     def test_smoke_script_extracts_the_relocation_offset_from_boot_log(self):
         match = re.search(r"relocation=\$\(sed -nE '([^']+)'", SMOKE)
         self.assertIsNotNone(match, "relocation sed expression missing")
-        result = subprocess.run(
-            ["sed", "-nE", match.group(1)],
-            input="INFO : virtual_address_offset: 0x10000000000\n",
-            capture_output=True,
-            text=True,
-            check=True,
-        )
-        self.assertEqual(result.stdout.strip(), "10000000000")
+        expression = re.fullmatch(r"s/(.*)/(\\[0-9]+)/p", match.group(1))
+        self.assertIsNotNone(expression, "unsupported relocation sed expression")
+        line_pattern, replacement = expression.groups()
+        result = re.search(line_pattern, "INFO : virtual_address_offset: 0x10000000000")
+        self.assertIsNotNone(result)
+        self.assertEqual(result.group(int(replacement[1:])), "10000000000")
 
 
 if __name__ == "__main__":

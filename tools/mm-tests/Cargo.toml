@@ -2,8 +2,12 @@
 name = "flx-mm-tests"
 version.workspace = true
 edition.workspace = true
-license.workspace = true
+license-file.workspace = true
 publish = false
+
+[features]
+scheduler-linear = []
+userspace-smoke = []
 
 [dependencies]
 bootloader_api = "0.11.17"

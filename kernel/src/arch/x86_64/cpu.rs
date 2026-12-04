@@ -2,6 +2,46 @@
 
 use core::arch::x86_64::__cpuid;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FpuInitError {
+    MissingFxsr,
+    MissingSse2,
+}
+
+/// Enables the architectural state required by FXSAVE/FXRSTOR and initializes x87/SSE state.
+///
+/// The current kernel is built for the x86_64 baseline (SSE2, no AVX state). Context switches
+/// use the 512-byte FXSAVE format until XSAVE feature negotiation is implemented.
+pub fn init_fpu() -> Result<(), FpuInitError> {
+    let features = __cpuid(1);
+    const FXSR: u32 = 1 << 24;
+    const SSE2: u32 = 1 << 26;
+    if features.edx & FXSR == 0 {
+        return Err(FpuInitError::MissingFxsr);
+    }
+    if features.edx & SSE2 == 0 {
+        return Err(FpuInitError::MissingSse2);
+    }
+
+    let mut cr0: u64;
+    let mut cr4: u64;
+    // SAFETY: This is early single-core privileged initialization with local interrupts off.
+    unsafe {
+        core::arch::asm!("mov {}, cr0", out(reg) cr0, options(nomem, nostack, preserves_flags));
+        cr0 |= (1 << 1) | (1 << 5); // MP, NE
+        cr0 &= !((1 << 2) | (1 << 3)); // EM, TS
+        core::arch::asm!("mov cr0, {}", in(reg) cr0, options(nomem, nostack, preserves_flags));
+
+        core::arch::asm!("mov {}, cr4", out(reg) cr4, options(nomem, nostack, preserves_flags));
+        cr4 |= (1 << 9) | (1 << 10); // OSFXSR, OSXMMEXCPT
+        core::arch::asm!("mov cr4, {}", in(reg) cr4, options(nomem, nostack, preserves_flags));
+        core::arch::asm!("fninit", options(nomem, nostack));
+        let mxcsr = 0x1f80u32;
+        core::arch::asm!("ldmxcsr [{}]", in(reg) &mxcsr, options(nostack, preserves_flags));
+    }
+    Ok(())
+}
+
 /// CPU vendor string (12 ASCII characters).
 #[derive(Debug, Clone, Copy)]
 pub struct CpuVendor {
@@ -72,6 +112,27 @@ pub fn read_cr2() -> u64 {
     value
 }
 
+/// Reads the timestamp counter with ordering fences on both sides.
+///
+/// Used for scheduler bring-up measurements; the returned unit is TSC ticks, not nanoseconds.
+#[inline]
+pub fn read_tsc() -> u64 {
+    let low: u32;
+    let high: u32;
+    // SAFETY: RDTSC is available on x86_64; LFENCE orders the observation without memory access.
+    unsafe {
+        core::arch::asm!(
+            "lfence",
+            "rdtsc",
+            "lfence",
+            out("eax") low,
+            out("edx") high,
+            options(nomem, nostack, preserves_flags)
+        );
+    }
+    ((high as u64) << 32) | low as u64
+}
+
 /// Puts the CPU into a low-power halt state until the next interrupt arrives (`hlt`).
 #[inline]
 pub fn halt() {
@@ -105,18 +166,20 @@ impl crate::arch::interface::CpuArchitecture for X86_64 {
         // CPUID leaf 1 EBX[31:24] reports the initial APIC ID on supported x86 CPUs.
         // This is sufficient for the current single-package bring-up; topology discovery
         // and x2APIC IDs will be added with the SMP/APIC milestone.
-        let result = unsafe { __cpuid(1) };
+        let result = __cpuid(1);
         ((result.ebx >> 24) & 0xff) as u64
     }
+
+    fn wait_for_interrupt() { halt(); }
 
     fn halt_forever() -> ! { halt_loop() }
 
     fn nx_enabled() -> bool {
         const CPUID_NX: u32 = 1 << 20;
         // SAFETY: CPUID is available on x86_64 and these leaves are side-effect free.
-        let max = unsafe { __cpuid(0x8000_0000) }.eax;
+        let max = __cpuid(0x8000_0000).eax;
         if max < 0x8000_0001 { return false; }
-        let features = unsafe { __cpuid(0x8000_0001) };
+        let features = __cpuid(0x8000_0001);
         if features.edx & CPUID_NX == 0 { return false; }
         let low: u32;
         let high: u32;

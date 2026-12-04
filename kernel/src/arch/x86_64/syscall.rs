@@ -1,5 +1,3 @@
-//! Minimal, explicit int 0x80 syscall ABI for initial Ring 3 bring-up.
-//!
 //! Initial int 0x80 ABI for the single-task Ring 3 bring-up prototype.
 //!
 //! SYS_WRITE copies bytes through the active AddressSpace's validated physical mapping. The
@@ -16,28 +14,20 @@ const ENOSYS: i64 = -38;
 const EBADF: i64 = -9;
 const EFAULT: i64 = -14;
 const EINVAL: i64 = -22;
+#[cfg(feature = "userspace-smoke")]
+const ENOMEM: i64 = -12;
 const MAX_WRITE_BYTES: usize = 1024;
-
-static INITIAL_TASK_EXITED: core::sync::atomic::AtomicBool =
-    core::sync::atomic::AtomicBool::new(false);
 
 /// Installs the user-callable interrupt gate's kernel-side dispatcher.
 pub fn init() {
     interrupts::register_handler(SYSCALL_VECTOR, dispatch);
 }
 
-/// Returns whether the initial task has requested exit.
-pub fn initial_task_exited() -> bool {
-    INITIAL_TASK_EXITED.load(core::sync::atomic::Ordering::Acquire)
-}
-
 fn dispatch(frame: &mut InterruptFrame) {
     match frame.rax {
-        SYS_EXIT => {
-            INITIAL_TASK_EXITED.store(true, core::sync::atomic::Ordering::Release);
-            // No scheduler exists yet, so report completion and return to the caller.
-            frame.rax = 0;
-        }
+        // A successful exit must stop this process from running. Until Ring 3 tasks can be
+        // scheduled and reaped, report the operation as unsupported instead of lying to the ABI.
+        SYS_EXIT => frame.rax = ENOSYS as u64,
         SYS_GETPID => {
             // PID 1 is reserved for the single bring-up task.
             frame.rax = 1;
@@ -56,6 +46,11 @@ fn dispatch(frame: &mut InterruptFrame) {
                 frame.rax = EINVAL as u64;
                 return;
             }
+            #[cfg(feature = "userspace-smoke")]
+            if !verify_growth_heap_after_cr3() {
+                frame.rax = ENOMEM as u64;
+                return;
+            }
             let mut bytes = [0u8; MAX_WRITE_BYTES];
             if crate::mm::process::copy_from_current_user(frame.rsi, &mut bytes[..length]).is_err() {
                 frame.rax = EFAULT as u64;
@@ -72,6 +67,27 @@ fn dispatch(frame: &mut InterruptFrame) {
     }
 }
 
+/// Ring 3 smoke assertion: touch allocator metadata and memory in a frame-backed arena after
+/// the process CR3 is active. This proves the dynamic kernel heap mapping is shared into user roots.
+#[cfg(feature = "userspace-smoke")]
+fn verify_growth_heap_after_cr3() -> bool {
+    use core::alloc::Layout;
+
+    let layout = match Layout::from_size_align(128, 16) {
+        Ok(layout) => layout,
+        Err(_) => return false,
+    };
+    let allocation = crate::GLOBAL_ALLOCATOR.allocate_growth_probe(layout);
+    if allocation.is_null() {
+        crate::kerror!("Ring 3 smoke could not allocate from the kernel growth heap");
+        return false;
+    }
+    // SAFETY: allocation came from this allocator with this exact layout.
+    unsafe { crate::GLOBAL_ALLOCATOR.deallocate(allocation, layout); }
+    crate::serial_println!("[OK   ] Kernel growth heap accessible after Ring 3 CR3 switch");
+    true
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -81,7 +97,7 @@ mod tests {
             r15: 0, r14: 0, r13: 0, r12: 0, r11: 0, r10: 0, r9: 0, r8: 0,
             rdi: 0, rsi: 0, rbp: 0, rdx: 0, rcx: 0, rbx: 0, rax: number,
             vector: SYSCALL_VECTOR as u64, error_code: 0, rip: 0x400000, cs: 0x23,
-            rflags: 0x202, rsp: 0x7fff_ffff_fff0, ss: 0x1b,
+            rflags: 0x202,
         }
     }
 
@@ -115,7 +131,7 @@ mod tests {
         assert_eq!(f.rax as i64, EINVAL);
     }
 
-    #[test] fn exit_request_sets_flag_and_returns_zero(){let mut f=frame(SYS_EXIT);dispatch(&mut f);assert_eq!(f.rax,0);assert!(initial_task_exited());}
+    #[test] fn exit_returns_enosys_until_user_tasks_can_be_reaped(){let mut f=frame(SYS_EXIT);dispatch(&mut f);assert_eq!(f.rax as i64,ENOSYS);}
 
     #[test] fn write_rejects_unmapped_user_buffer(){let mut f=frame(SYS_WRITE);f.rdi=1;f.rsi=0;f.rdx=1;dispatch(&mut f);assert_eq!(f.rax as i64,EFAULT);}
 

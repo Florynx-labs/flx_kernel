@@ -13,9 +13,11 @@ members = [
 version = "0.2.0"
 edition = "2021"
 authors = ["Florynx Labs <dev@florynx.org>"]
-license = "MIT OR Apache-2.0"
-repository = "https://github.com/florynx/flx-kernel"
+description = "Rust no_std kernel for FLX OS; currently an x86_64 UEFI prototype"
+license-file = "LICENSE"
+repository = "https://github.com/Florynx-labs/flx_kernel"
 homepage = "https://florynx.org"
+readme = "README.md"
 
 [profile.dev]
 panic = "abort"

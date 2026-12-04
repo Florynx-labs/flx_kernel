@@ -35,6 +35,21 @@ impl<T: ?Sized> Spinlock<T> {
         SpinlockGuard { lock: self, irq_was_enabled }
     }
 
+    /// Acquires the lock without querying or changing local interrupt state.
+    ///
+    /// # Safety
+    /// The caller must enter with local maskable interrupts disabled and keep them disabled
+    /// until the returned guard is dropped. Use this only in interrupt-gate handlers or an
+    /// equivalent critical section that already masks local interrupts.
+    #[inline]
+    pub unsafe fn lock_with_interrupts_disabled(&self) -> SpinlockGuard<'_, T> {
+        debug_assert!(!arch::local_interrupts_enabled());
+        while self.locked.compare_exchange_weak(false, true, Ordering::Acquire, Ordering::Relaxed).is_err() {
+            while self.is_locked() { spin_loop(); }
+        }
+        SpinlockGuard { lock: self, irq_was_enabled: false }
+    }
+
     pub fn try_lock(&self) -> Option<SpinlockGuard<'_, T>> {
         let irq_was_enabled = arch::local_interrupts_enabled();
         arch::disable_local_interrupts();

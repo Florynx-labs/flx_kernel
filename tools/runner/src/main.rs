@@ -22,6 +22,7 @@ fn main() -> Result<()> {
     let is_release = std::env::args().any(|arg| arg == "--release");
     let no_qemu = std::env::args().any(|arg| arg == "--no-run");
     let userspace_smoke = std::env::args().any(|arg| arg == "--userspace-smoke");
+    let scheduler_linear = std::env::args().any(|arg| arg == "--scheduler-linear");
 
     // 2. Build kernel ELF with cargo
     println!("[1/4] Building kernel binary for target x86_64-unknown-none...");
@@ -37,8 +38,11 @@ fn main() -> Result<()> {
     if is_release {
         cargo_cmd.arg("--release");
     }
-    if userspace_smoke {
-        cargo_cmd.arg("--features").arg("userspace-smoke");
+    match (userspace_smoke, scheduler_linear) {
+        (true, true) => { cargo_cmd.arg("--features").arg("userspace-smoke,scheduler-linear"); }
+        (true, false) => { cargo_cmd.arg("--features").arg("userspace-smoke"); }
+        (false, true) => { cargo_cmd.arg("--features").arg("scheduler-linear"); }
+        (false, false) => {}
     }
 
     let status = cargo_cmd.status().context("Failed to execute cargo build")?;
@@ -115,7 +119,7 @@ fn main() -> Result<()> {
 
     // Pass through any extra arguments
     for arg in std::env::args().skip(1) {
-        if arg == "--release" || arg == "--no-run" || arg == "--userspace-smoke" {
+        if arg == "--release" || arg == "--no-run" || arg == "--userspace-smoke" || arg == "--scheduler-linear" {
             continue;
         }
         qemu_cmd.arg(arg);

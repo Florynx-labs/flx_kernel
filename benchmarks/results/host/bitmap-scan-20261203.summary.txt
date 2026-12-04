@@ -1,0 +1,16 @@
+   Compiling flx-mm-tests v0.2.0 (C:\Users\cheic\Desktop\projets\flx_kernel\tools\mm-tests)
+    Finished `release` profile [optimized] target(s) in 3.80s
+     Running `target\release\bench_memory.exe`
+# host-only benchmark; lock backend is std::Mutex, not the kernel spinlock
+# rustc=rustc 1.99.1 (58cf8f9c3 2026-10-13)
+# rustc_host=x86_64-pc-windows-msvc
+# commit=144756efd8cd7a38629d3ff68b5ddbeb48162790
+# worktree_clean=false
+# worktree_status=dirty working tree including bitmap scan optimization
+# host_kernel=Microsoft Windows NT 10.0.26300.0
+# host_cpu=Intel64 Family 6 Model 142 Stepping 12, GenuineIntel
+# warmup_batches=5 measured_batches=30 operations_per_batch=512
+# summary benchmark=frame_alloc_free samples=30 median_ns=16700 p95_ns=18300 p99_ns=18500 min_ns=14600 max_ns=18500
+# summary benchmark=heap_alloc_free_32b samples=30 median_ns=19900 p95_ns=25800 p99_ns=32800 min_ns=19200 max_ns=32800
+# summary benchmark=heap_alloc_free_128b samples=30 median_ns=19700 p95_ns=20300 p99_ns=20400 min_ns=19400 max_ns=20400
+# summary benchmark=heap_alloc_free_512b samples=30 median_ns=20400 p95_ns=20800 p99_ns=26800 min_ns=20000 max_ns=26800

@@ -1,21 +1,95 @@
-MIT License
+FLX KERNEL SOURCE-AVAILABLE LICENSE v1.0
+Copyright (c) 2026 Florynx Labs. All rights reserved.
 
-Copyright (c) 2026 Florynx Labs
+This license applies only to original FLX Kernel source code and documentation
+that Florynx Labs is entitled to license (the "Software"). Third-party
+components are excluded and remain subject to their own license terms.
+For any earlier version or copy distributed with a different license, that
+earlier license continues to govern and any rights already granted are not
+revoked by this license.
 
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
+1. NONCOMMERCIAL LICENSE
 
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
+Subject to this license, Florynx Labs grants you a worldwide, non-exclusive,
+royalty-free license to use, study, copy, modify, and redistribute the Software
+and your noncommercial modifications for personal, educational, academic,
+research, and other noncommercial purposes. You must include this license and
+all applicable copyright and attribution notices with any redistribution.
+Recipients receive the same noncommercial rights under this license.
 
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
+This grant does not permit Commercial Use.
+
+2. COMMERCIAL USE REQUIRES A SIGNED AGREEMENT
+
+"Commercial Use" means using, deploying, hosting, distributing, sublicensing,
+or incorporating the Software or a derivative work in a product, service, or
+activity intended to generate revenue or provide a commercial or operational
+advantage to an organization. Internal production use by a business is
+Commercial Use even if the Software is not separately sold.
+
+You may engage in Commercial Use only after Florynx Labs and you have signed a
+written commercial license agreement. That agreement must select one of these
+annual payment options for each licensed entity and each 12-month license year:
+
+  A. Fixed annual fee: USD 450,000, payable in advance; or
+
+  B. Profit royalty: 4.5% of the licensee's positive Net Profit attributable to
+     Commercial Use of the Software during that license year.
+
+For option B, "Net Profit" means revenue directly attributable to products,
+services, or operations that use or incorporate the Software, less documented
+direct operating costs reasonably and consistently allocated to those same
+activities. Revenue and costs of unrelated activities are excluded. The signed
+commercial agreement must set reporting dates, payment dates, currency and
+conversion method, records retention, audit procedure, and the licensed
+entities and products. No Commercial Use is authorized until that agreement
+has been signed by both parties. Payments are made to Florynx Labs using the
+payment instructions in that agreement.
+
+The fixed-fee and profit-royalty options are alternatives; they are not
+cumulative. Any different rate, scope, or payment schedule must be stated in a
+commercial agreement signed by both parties.
+
+3. RESTRICTIONS AND OTHER RIGHTS
+
+Except for the express grants above, no license or other right is granted by
+implication, estoppel, or otherwise. You may not remove copyright or license
+notices. This license does not grant rights to Florynx Labs names, logos, or
+trademarks. You are responsible for complying with licenses for third-party
+software distributed with or used by the Software.
+
+Submitting a patch does not transfer copyright or grant Florynx Labs commercial
+relicensing rights. Contributions may be accepted only under a separate written
+contributor agreement that identifies the rights granted and commercial terms.
+
+4. TERMINATION
+
+The noncommercial license terminates automatically if you materially breach
+this license. Your rights may be reinstated if Florynx Labs agrees in writing
+or the breach is cured within 30 days after written notice where cure is
+possible. A commercial license is governed by its signed agreement.
+
+5. DISCLAIMER AND LIMITATION
+
+THE SOFTWARE IS PROVIDED "AS IS" AND "AS AVAILABLE", WITHOUT WARRANTIES OR
+CONDITIONS OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING MERCHANTABILITY, FITNESS
+FOR A PARTICULAR PURPOSE, TITLE, AND NON-INFRINGEMENT, TO THE MAXIMUM EXTENT
+PERMITTED BY APPLICABLE LAW. TO THE MAXIMUM EXTENT PERMITTED BY LAW, FLORYNX
+LABS WILL NOT BE LIABLE FOR INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR
+CONSEQUENTIAL DAMAGES, OR FOR LOSS OF DATA, PROFITS, OR BUSINESS, ARISING OUT
+OF OR RELATED TO THE SOFTWARE OR THIS LICENSE.
+
+6. GOVERNING LAW
+
+This license is governed by the laws of the Republic of Mali, excluding its
+conflict-of-law rules. The competent courts in Bamako, Mali have jurisdiction,
+subject to any mandatory rights or venue rules that apply. A signed commercial
+agreement may specify different governing-law and dispute-resolution terms.
+The commercial agreement must identify the exact Florynx Labs legal entity,
+registration details, address, and authorized signatories.
+
+7. SOURCE AVAILABILITY, NOT OPEN-SOURCE APPROVAL
+
+The Software is made available in source form under these custom terms. This
+license restricts Commercial Use without a separate paid agreement and is not
+an OSI-approved open-source license.

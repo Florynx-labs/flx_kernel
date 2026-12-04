@@ -48,6 +48,9 @@ jobs:
       - name: Test memory-management algorithms
         run: cargo test --package flx-mm-tests --color never
 
+      - name: Test scheduler linear reference configuration
+        run: cargo test --package flx-mm-tests --features scheduler-linear --color never
+
       - name: Cross-check AArch64 CPU primitives
         run: cargo check --package flx-arch-smoke --target aarch64-unknown-none --color never
 
@@ -60,6 +63,9 @@ jobs:
             python3 tools/ci/annotate.py build.log "kernel build failed (exit $status)" 7000
             exit 1
           fi
+
+      - name: Build scheduler linear reference kernel
+        run: cargo build --package flx-kernel --features scheduler-linear --target x86_64-unknown-none --color never
 
       - name: Boot test
         env:

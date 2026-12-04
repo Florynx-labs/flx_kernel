@@ -201,6 +201,11 @@ impl BitmapFrameAllocator {
 
     /// Allocates one frame; returns its physical address.
     fn allocate(&mut self) -> Option<u64> {
+        // The bitmap scan is proportional to managed physical memory. The maintained count
+        // makes the common exhausted case constant-time, including repeated failed requests.
+        if self.free_frames == 0 {
+            return None;
+        }
         let words = self.bitmap.len();
         let start_word = self.next_hint / 64;
         for i in 0..words {
@@ -418,6 +423,20 @@ mod tests {
         assert!(!allocator.is_allocated(300));
         assert_eq!(allocator.deallocate(reserved), Err(FrameError::NotAllocated));
         assert!(allocator.is_used(300));
+        assert_eq!(allocator.free_frames, 0);
+    }
+
+    #[test]
+    fn exhausted_allocation_is_a_no_op() {
+        let mut allocator = allocator_with_free_frames(&[]);
+        let bitmap_before = allocator.bitmap.to_vec();
+        let allocated_before = allocator.allocated.to_vec();
+        let hint_before = allocator.next_hint;
+
+        assert_eq!(allocator.allocate(), None);
+        assert_eq!(allocator.bitmap, bitmap_before);
+        assert_eq!(allocator.allocated, allocated_before);
+        assert_eq!(allocator.next_hint, hint_before);
         assert_eq!(allocator.free_frames, 0);
     }
 

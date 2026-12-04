@@ -52,6 +52,10 @@ pub fn logical_cpu_id() -> u64 {
     <ActiveCpu as interface::CpuArchitecture>::logical_cpu_id()
 }
 #[inline]
+pub fn wait_for_interrupt() {
+    <ActiveCpu as interface::CpuArchitecture>::wait_for_interrupt()
+}
+#[inline]
 pub fn halt_forever() -> ! {
     <ActiveCpu as interface::CpuArchitecture>::halt_forever()
 }

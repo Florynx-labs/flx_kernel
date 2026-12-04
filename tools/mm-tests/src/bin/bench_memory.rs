@@ -138,6 +138,45 @@ fn benchmark_frame_alloc_free() {
     });
 }
 
+fn benchmark_fragmented_frame_alloc_free() {
+    // Keep every other frame free. This makes the allocator skip full bitmap words
+    // repeatedly while still providing enough frames for each measured batch.
+    let backing = Box::leak(unsafe { boxed_zeroed::<AlignedBacking>() });
+    let backing_pointer = NonNull::new(backing.0.as_mut_ptr()).expect("non-empty backing");
+    let mapper = HostMapper {
+        base: PHYSICAL_START,
+        length: BACKING_BYTES,
+        backing: backing_pointer,
+    };
+    let region = Region {
+        start: PHYSICAL_START,
+        end: PHYSICAL_START + BACKING_BYTES as u64,
+    };
+    // SAFETY: this benchmark owns a distinct backing allocation and mapper.
+    unsafe { frame::init(&[region], &mapper) }.expect("initialize fragmented frame allocator");
+
+    let mut occupied = Vec::with_capacity(4096);
+    for _ in 0..4096 {
+        occupied.push(frame::alloc_frame().expect("initial frame allocation"));
+    }
+    for address in occupied.into_iter().skip(1).step_by(2) {
+        frame::free_frame(address).expect("free alternating frame");
+    }
+
+    let mut allocated = Vec::with_capacity(OPS_PER_BATCH);
+    run_samples("frame_alloc_free_fragmented", OPS_PER_BATCH, || {
+        allocated.clear();
+        let start = Instant::now();
+        for _ in 0..OPS_PER_BATCH {
+            allocated.push(frame::alloc_frame().expect("fragmented allocator exhausted"));
+        }
+        for address in allocated.drain(..) {
+            frame::free_frame(address).expect("free fragmented sample frame");
+        }
+        start.elapsed().as_nanos()
+    });
+}
+
 #[repr(align(4096))]
 struct HeapBacking([u8; 2 * 1024 * 1024]);
 
@@ -182,6 +221,7 @@ fn main() {
     eprintln!("# warmup_batches={WARMUP_BATCHES} measured_batches={SAMPLES} operations_per_batch={OPS_PER_BATCH}");
 
     benchmark_frame_alloc_free();
+    benchmark_fragmented_frame_alloc_free();
     benchmark_heap_alloc_free(32, 8, "heap_alloc_free_32b");
     benchmark_heap_alloc_free(128, 16, "heap_alloc_free_128b");
     benchmark_heap_alloc_free(512, 64, "heap_alloc_free_512b");

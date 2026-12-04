@@ -24,7 +24,10 @@ pub const MAX_GROWTH_ARENAS: usize = 64;
 
 const PAGE_SIZE: usize = frame::FRAME_SIZE as usize;
 const MAX_ARENA_PAGES: usize = GROWTH_ARENA_MAX_SIZE / PAGE_SIZE;
-const VIRTUAL_ARENA_START: u64 = 0x0000_4000_0000_0000;
+// The UEFI kernel image is loaded in PML4 slot 2, which AddressSpace shares into Ring 3 roots.
+// Keep dynamic heap pages in that same shared subtree so kernel allocations remain mapped after
+// a CR3 switch. The high end of slot 2 leaves ample distance from the relocated kernel image.
+const VIRTUAL_ARENA_START: u64 = 0x0000_0170_0000_0000;
 const VIRTUAL_ARENA_STRIDE: u64 = GROWTH_ARENA_MAX_SIZE as u64;
 const VIRTUAL_ARENA_WINDOW_SIZE: u64 = 256 * 1024 * 1024;
 const VIRTUAL_CANDIDATE_LIMIT: usize = (VIRTUAL_ARENA_WINDOW_SIZE / VIRTUAL_ARENA_STRIDE) as usize;
@@ -192,6 +195,19 @@ impl KernelHeap {
     pub fn growth_arena_count(&self) -> usize {
         self.state.lock().arena_count
     }
+
+    /// Allocates only from an already mapped growth arena for the opt-in Ring 3 smoke test.
+    /// This verifies that the arena remains reachable after the process address space is active.
+    #[cfg(feature = "userspace-smoke")]
+    pub(crate) fn allocate_growth_probe(&self, layout: Layout) -> *mut u8 {
+        let mut state = self.state.lock();
+        for arena in state.arenas.iter_mut().filter(|arena| arena.active) {
+            if let Ok(allocation) = arena.heap.allocate_first_fit(layout) {
+                return allocation.as_ptr();
+            }
+        }
+        ptr::null_mut()
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -231,16 +247,85 @@ fn growth_arena_size(layout: Layout) -> Option<usize> {
     (rounded <= GROWTH_ARENA_MAX_SIZE).then_some(rounded)
 }
 
+fn can_reclaim_growth_arena(arena: &HeapArena, required_size: usize) -> bool {
+    arena.active && arena.size < required_size && arena.heap.used() == 0
+}
+
+fn heap_reclaim_invariant_failure(message: &'static str) -> ! {
+    #[cfg(target_os = "none")]
+    {
+        crate::kerror!("{}", message);
+        crate::arch::halt_forever();
+    }
+    #[cfg(not(target_os = "none"))]
+    panic!("{}", message)
+}
+
+/// Reclaims one empty arena that cannot satisfy the pending request, preserving live blocks.
+///
+/// The heap lock is held by the caller. All kernel virtual heap pages are in PML4 slot 2, whose
+/// lower-level tables are shared by the kernel and every process address space.
+fn reclaim_empty_growth_arena(state: &mut HeapState, phys_offset: u64, required_size: usize) -> bool {
+    let Some(index) = state.arenas.iter().position(|arena| can_reclaim_growth_arena(arena, required_size)) else {
+        return false;
+    };
+    let start = state.arenas[index].start;
+    let size = state.arenas[index].size;
+    let page_count = size / PAGE_SIZE;
+    // SAFETY: phys_offset remains the bootloader physical map in both kernel and process roots.
+    let mut page_table = unsafe { ActivePageTable::current(phys_offset) };
+
+    // Validate the entire arena before changing any mappings. It is empty of allocations, so
+    // no heap metadata or caller-owned block may refer to pages being reclaimed.
+    for page in 0..page_count {
+        let address = start + (page * PAGE_SIZE) as u64;
+        match page_table.translate(address) {
+            Ok(Some(physical)) if physical % PAGE_SIZE as u64 == 0 => {}
+            _ => {
+                heap_reclaim_invariant_failure("heap arena mapping corrupted before reclaim");
+            }
+        }
+    }
+
+    for page in 0..page_count {
+        let address = start + (page * PAGE_SIZE) as u64;
+        let physical = match page_table.unmap_4k(address) {
+            Ok(physical) => physical,
+            Err(error) => {
+                let _ = (address, error);
+                heap_reclaim_invariant_failure("could not unmap an empty heap arena page");
+            }
+        };
+        if let Err(error) = frame::free_frame(physical) {
+            let _ = (physical, error);
+            heap_reclaim_invariant_failure("could not free an empty heap arena frame");
+        }
+    }
+
+    let arena = &mut state.arenas[index];
+    arena.heap = Heap::empty();
+    arena.start = 0;
+    arena.size = 0;
+    arena.active = false;
+    state.arena_count -= 1;
+    // Reuse this virtual slot on the next growth attempt instead of consuming the window forever.
+    state.next_virtual = state.next_virtual.min(start);
+    true
+}
+
 fn grow_and_allocate(state: &mut HeapState, layout: Layout) -> *mut u8 {
     let Some(phys_offset) = state.phys_offset else {
         return ptr::null_mut();
     };
-    if state.arena_count >= MAX_GROWTH_ARENAS {
-        return ptr::null_mut();
-    }
     let Some(arena_size) = growth_arena_size(layout) else {
         return ptr::null_mut();
     };
+    if state.arena_count >= MAX_GROWTH_ARENAS {
+        reclaim_empty_growth_arena(state, phys_offset, arena_size);
+        if state.arena_count >= MAX_GROWTH_ARENAS {
+            return ptr::null_mut();
+        }
+    }
     let page_count = arena_size / PAGE_SIZE;
 
     // Open only the active page-table tree; this does not replace CR3.
@@ -308,7 +393,7 @@ fn grow_and_allocate(state: &mut HeapState, layout: Layout) -> *mut u8 {
     }
 
     let Some(slot) = state.arenas.iter_mut().find(|arena| !arena.active) else {
-        // Defensive: the caller checked arena_count, but keep failure safe if state changes.
+        // This indicates inconsistent arena_count bookkeeping; roll back before failing.
         for page in 0..page_count {
             let _ = page_table.unmap_4k(virtual_start + (page * PAGE_SIZE) as u64);
             let _ = frame::free_frame(physical_frames[page]);
@@ -360,6 +445,74 @@ pub fn growth_self_test(allocator: &KernelHeap) -> Result<(), &'static str> {
     Ok(())
 }
 
+/// Exhausts the arena slots with small live allocations, frees them, then verifies that a
+/// larger request can reclaim an empty undersized arena and reuse its virtual slot.
+/// This stress path is limited to the opt-in Ring 3 QEMU smoke build.
+#[cfg(feature = "userspace-smoke")]
+pub fn growth_reclaim_self_test(allocator: &KernelHeap) -> Result<(), &'static str> {
+    let guard_layout = Layout::from_size_align(900 * 1024, 16).map_err(|_| "invalid guard layout")?;
+    let guard = {
+        let mut state = allocator.state.lock();
+        state.heap.allocate_first_fit(guard_layout).map_or(ptr::null_mut(), |block| block.as_ptr())
+    };
+    if guard.is_null() {
+        return Err("could not reserve early-heap guard block");
+    }
+
+    let small_layout = Layout::from_size_align(600 * 1024, 16).map_err(|_| "invalid small layout")?;
+    let mut blocks = [ptr::null_mut(); MAX_GROWTH_ARENAS];
+    for index in 0..MAX_GROWTH_ARENAS {
+        blocks[index] = allocator.allocate(small_layout);
+        if blocks[index].is_null() {
+            for block in blocks[..index].iter().copied() {
+                // SAFETY: each block was allocated with small_layout above.
+                unsafe { allocator.deallocate(block, small_layout); }
+            }
+            // SAFETY: guard came directly from the early heap with this layout.
+            unsafe { allocator.deallocate(guard, guard_layout); }
+            return Err("could not fill growth arena slots");
+        }
+    }
+
+    if allocator.growth_arena_count() != MAX_GROWTH_ARENAS {
+        for block in blocks.iter().copied() {
+            // SAFETY: each block was allocated with small_layout above.
+            unsafe { allocator.deallocate(block, small_layout); }
+        }
+        // SAFETY: guard came directly from the early heap with this layout.
+        unsafe { allocator.deallocate(guard, guard_layout); }
+        return Err("growth arena capacity was not reached");
+    }
+
+    for block in blocks.iter().copied() {
+        // SAFETY: each block was allocated with small_layout above.
+        unsafe { allocator.deallocate(block, small_layout); }
+    }
+
+    let large_layout = Layout::from_size_align(900 * 1024, 16).map_err(|_| "invalid large layout")?;
+    let large = allocator.allocate(large_layout);
+    let allocated_from_growth = !large.is_null() && {
+        let state = allocator.state.lock();
+        state.arenas.iter().any(|arena| {
+            arena.active
+                && arena.size >= large_layout.size()
+                && (large as u64) >= arena.start
+                && (large as u64) < arena.start + arena.size as u64
+        })
+    };
+
+    if !large.is_null() {
+        // SAFETY: large was returned by this allocator with this exact layout.
+        unsafe { allocator.deallocate(large, large_layout); }
+    }
+    // SAFETY: guard came directly from the early heap with this layout.
+    unsafe { allocator.deallocate(guard, guard_layout); }
+    if !allocated_from_growth {
+        return Err("large allocation did not reclaim an empty growth arena");
+    }
+    Ok(())
+}
+
 /// Smoke test for the live heap, including alignment and reuse after free.
 pub fn self_test(allocator: &KernelHeap) -> Result<(), &'static str> {
     let layout = Layout::from_size_align(96, 32).map_err(|_| "invalid heap test layout")?;
@@ -396,7 +549,11 @@ pub fn self_test(allocator: &KernelHeap) -> Result<(), &'static str> {
 
 #[cfg(test)]
 mod tests {
-    use super::{growth_arena_size, HeapInitError, KernelHeap, GROWTH_ARENA_MAX_SIZE, GROWTH_ARENA_MIN_SIZE};
+    use super::{
+        can_reclaim_growth_arena, growth_arena_size, Heap, HeapArena, HeapInitError, KernelHeap,
+        GROWTH_ARENA_MAX_SIZE, GROWTH_ARENA_MIN_SIZE, VIRTUAL_ARENA_START,
+        VIRTUAL_ARENA_WINDOW_SIZE,
+    };
     use core::alloc::Layout;
 
     #[repr(align(4096))]
@@ -478,5 +635,35 @@ mod tests {
 
         assert_eq!(growth_arena_size(Layout::from_size_align(GROWTH_ARENA_MAX_SIZE, 4096).unwrap()), None);
         assert_eq!(growth_arena_size(Layout::from_size_align(8, 2 * GROWTH_ARENA_MAX_SIZE).unwrap()), None);
+    }
+
+    #[test]
+    fn growth_window_stays_in_the_kernel_pml4_slot_shared_with_userspace() {
+        let first_slot = ((VIRTUAL_ARENA_START >> 39) & 0x1ff) as usize;
+        let last_address = VIRTUAL_ARENA_START + VIRTUAL_ARENA_WINDOW_SIZE - 1;
+        let last_slot = ((last_address >> 39) & 0x1ff) as usize;
+
+        assert_eq!(first_slot, 2);
+        assert_eq!(last_slot, first_slot);
+        assert!(last_address < 0x0000_0180_0000_0000);
+    }
+
+    #[test]
+    fn only_empty_undersized_growth_arenas_are_reclaimable() {
+        let mut backing = Box::new(TestArena([0; 32 * 1024]));
+        let mut heap = Heap::empty();
+        // SAFETY: backing remains alive and exclusively owned for this test.
+        unsafe { heap.init(backing.0.as_mut_ptr(), backing.0.len()); }
+        let layout = Layout::from_size_align(128, 16).unwrap();
+        let allocation = heap.allocate_first_fit(layout).unwrap();
+        let mut arena = HeapArena { heap, start: 0x1000, size: backing.0.len(), active: true };
+
+        assert!(!can_reclaim_growth_arena(&arena, 64 * 1024));
+        // SAFETY: allocation came from this arena with the exact layout above.
+        unsafe { arena.heap.deallocate(allocation, layout); }
+        assert!(can_reclaim_growth_arena(&arena, 64 * 1024));
+        assert!(!can_reclaim_growth_arena(&arena, 16 * 1024));
+        arena.active = false;
+        assert!(!can_reclaim_growth_arena(&arena, 64 * 1024));
     }
 }

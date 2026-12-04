@@ -50,6 +50,7 @@ pub enum PagingError {
     HugePageConflict,
     InvalidPageTable,
     NxNotEnabled,
+    ReservedUserAddress,
 }
 
 /// Handle to the currently active four-level x86_64 page tables.
@@ -127,22 +128,69 @@ impl ActivePageTable {
 
         let idx = indices(virtual_addr);
         let mut table_phys = self.root_phys;
+        let mut created_tables = [(0u64, 0usize, 0u64); 3];
+        let mut created_count = 0usize;
+        let mut modified_entries = [(0u64, 0usize, 0u64); 3];
+        let mut modified_count = 0usize;
 
         for level in 0..3 {
-            let table = unsafe { self.table(table_phys)? };
+            let table = match unsafe { self.table(table_phys) } {
+                Ok(table) => table,
+                Err(error) => {
+                    self.rollback_mapping_changes(
+                        &created_tables,
+                        created_count,
+                        &modified_entries,
+                        modified_count,
+                        virtual_addr,
+                    );
+                    return Err(error);
+                }
+            };
             let entry = unsafe { &mut (*table)[idx[level]] };
             let current = unsafe { read_volatile(entry) };
 
             if current & PRESENT == 0 {
-                let next = frame::alloc_frame().ok_or(PagingError::OutOfFrames)?;
-                let next_ptr = self.phys_ptr(next)?;
+                let Some(next) = frame::alloc_frame() else {
+                    self.rollback_mapping_changes(
+                        &created_tables,
+                        created_count,
+                        &modified_entries,
+                        modified_count,
+                        virtual_addr,
+                    );
+                    return Err(PagingError::OutOfFrames);
+                };
+                let next_ptr = match self.phys_ptr(next) {
+                    Ok(pointer) => pointer,
+                    Err(error) => {
+                        let _ = frame::free_frame(next);
+                        self.rollback_mapping_changes(
+                            &created_tables,
+                            created_count,
+                            &modified_entries,
+                            modified_count,
+                            virtual_addr,
+                        );
+                        return Err(error);
+                    }
+                };
                 unsafe {
                     core::ptr::write_bytes(next_ptr, 0, FRAME_SIZE as usize);
                     write_volatile(entry, (next & ADDRESS_MASK) | PRESENT | WRITABLE | if flags.user { USER } else { 0 });
                 }
+                created_tables[created_count] = (table_phys, idx[level], next);
+                created_count += 1;
                 table_phys = next;
             } else {
                 if (level == 1 || level == 2) && current & HUGE_PAGE != 0 {
+                    self.rollback_mapping_changes(
+                        &created_tables,
+                        created_count,
+                        &modified_entries,
+                        modified_count,
+                        virtual_addr,
+                    );
                     return Err(PagingError::HugePageConflict);
                 }
                 // Intermediate entries participate in effective permissions. A writable or
@@ -151,20 +199,66 @@ impl ActivePageTable {
                 // by this mapping; the leaf continues to enforce its own permissions.
                 let updated = merge_parent_flags(current, flags);
                 if updated != current {
+                    modified_entries[modified_count] = (table_phys, idx[level], current);
+                    modified_count += 1;
                     unsafe { write_volatile(entry, updated); }
                 }
                 table_phys = current & ADDRESS_MASK;
             }
         }
 
-        let pt = unsafe { self.table(table_phys)? };
+        let pt = match unsafe { self.table(table_phys) } {
+            Ok(table) => table,
+            Err(error) => {
+                self.rollback_mapping_changes(
+                    &created_tables,
+                    created_count,
+                    &modified_entries,
+                    modified_count,
+                    virtual_addr,
+                );
+                return Err(error);
+            }
+        };
         let leaf = unsafe { &mut (*pt)[idx[3]] };
         if unsafe { read_volatile(leaf) } & PRESENT != 0 {
+            self.rollback_mapping_changes(
+                &created_tables,
+                created_count,
+                &modified_entries,
+                modified_count,
+                virtual_addr,
+            );
             return Err(PagingError::AlreadyMapped);
         }
         unsafe { write_volatile(leaf, (physical_addr & ADDRESS_MASK) | flags.bits()); }
         flush_tlb_page(virtual_addr);
         Ok(())
+    }
+
+    /// Restores parent permissions and releases page-table frames after a failed map.
+    fn rollback_mapping_changes(
+        &mut self,
+        created: &[(u64, usize, u64); 3],
+        created_count: usize,
+        modified: &[(u64, usize, u64); 3],
+        modified_count: usize,
+        virtual_addr: u64,
+    ) {
+        for &(table_phys, index, original_entry) in modified[..modified_count].iter().rev() {
+            if let Ok(table) = unsafe { self.table(table_phys) } {
+                unsafe { write_volatile(&mut (*table)[index], original_entry); }
+            }
+        }
+        for &(parent_phys, index, child_phys) in created[..created_count].iter().rev() {
+            if let Ok(parent) = unsafe { self.table(parent_phys) } {
+                unsafe { write_volatile(&mut (*parent)[index], 0); }
+                let _ = frame::free_frame(child_phys);
+            }
+        }
+        if modified_count != 0 || created_count != 0 {
+            flush_tlb_page(virtual_addr);
+        }
     }
 
     /// Maps a batch of physical frames into consecutive virtual pages.
@@ -289,6 +383,8 @@ const USER_ADDRESS_LIMIT: u64 = 0x0000_8000_0000_0000;
 pub struct AddressSpace {
     root_phys: u64,
     phys_offset: u64,
+    /// PML4 slots inherited from or reserved by the kernel must never host user mappings.
+    reserved_user_slots: [u64; ENTRY_COUNT / 64],
     mapped_pages: [u64; MAX_USER_PAGES],
     mapped_count: usize,
 }
@@ -327,6 +423,11 @@ impl AddressSpace {
         // (index 255) private instead of inheriting the bootloader's lower-half mappings.
         // Clear USER on every inherited root entry so kernel mappings remain supervisor-only.
         let phys_map_index = indices(phys_offset)[0];
+        let mut reserved_user_slots = [0u64; ENTRY_COUNT / 64];
+        // These slots are also excluded when absent: teardown treats them as kernel-owned.
+        for index in [2usize, phys_map_index] {
+            reserved_user_slots[index / 64] |= 1u64 << (index % 64);
+        }
         for index in 0..ENTRY_COUNT {
             if index < ENTRY_COUNT / 2 && index != 2 && index != phys_map_index {
                 continue;
@@ -334,6 +435,7 @@ impl AddressSpace {
             let entry = unsafe { read_volatile(&(*source)[index]) };
             if entry & PRESENT != 0 {
                 unsafe { write_volatile(&mut (*root_ptr)[index], entry & !USER); }
+                reserved_user_slots[index / 64] |= 1u64 << (index % 64);
             }
         }
 
@@ -367,6 +469,7 @@ impl AddressSpace {
         Ok(Self {
             root_phys,
             phys_offset,
+            reserved_user_slots,
             mapped_pages: [0; MAX_USER_PAGES],
             mapped_count: 0,
         })
@@ -415,6 +518,10 @@ impl AddressSpace {
         self.mapped_count
     }
 
+    fn validate_user_page(&self, virtual_addr: u64) -> Result<(), PagingError> {
+        validate_user_page_in_space(virtual_addr, &self.reserved_user_slots)
+    }
+
     /// Allocates a zero-filled physical frame mapped as writable, non-executable user data.
     pub fn map_zeroed_user_page(&mut self, virtual_addr: u64) -> Result<(), PagingError> {
         self.map_zeroed_user_page_with_flags(virtual_addr, PageFlags::USER_DATA)
@@ -430,7 +537,7 @@ impl AddressSpace {
         virtual_addr: u64,
         flags: PageFlags,
     ) -> Result<(), PagingError> {
-        validate_user_page_address(virtual_addr)?;
+        self.validate_user_page(virtual_addr)?;
         if !flags.user || (flags.writable && !flags.no_execute) {
             return Err(PagingError::InvalidPageTable);
         }
@@ -469,7 +576,7 @@ impl AddressSpace {
 
     /// Removes a user page and returns its data frame to the physical allocator.
     pub fn unmap_user_page(&mut self, virtual_addr: u64) -> Result<(), PagingError> {
-        validate_user_page_address(virtual_addr)?;
+        self.validate_user_page(virtual_addr)?;
         let Some(index) = self.mapped_pages[..self.mapped_count]
             .iter()
             .position(|address| *address == virtual_addr)
@@ -494,14 +601,13 @@ impl AddressSpace {
         if virtual_addr < USER_MIN_ADDRESS || end > USER_ADDRESS_LIMIT || end <= virtual_addr {
             return Err(PagingError::NonCanonicalAddress);
         }
+        // Validate the entire destination before copying so a gap or reserved page cannot
+        // leave a partially modified user image behind.
+        self.validate_user_range(virtual_addr, source.len())?;
         let table = ActivePageTable { root_phys: self.root_phys, phys_offset: self.phys_offset };
         let mut copied = 0usize;
         while copied < source.len() {
             let current = virtual_addr.checked_add(copied as u64).ok_or(PagingError::AddressOverflow)?;
-            let page = current & !(FRAME_SIZE - 1);
-            if !self.mapped_pages[..self.mapped_count].contains(&page) {
-                return Err(PagingError::NotMapped);
-            }
             let physical = table.translate(current)?.ok_or(PagingError::NotMapped)?;
             let physical_page_remaining = (FRAME_SIZE - (physical & (FRAME_SIZE - 1))) as usize;
             let count = core::cmp::min(physical_page_remaining, source.len() - copied);
@@ -533,6 +639,7 @@ impl AddressSpace {
         let last_page = (end - 1) & !(FRAME_SIZE - 1);
         let mut page = first_page;
         loop {
+            self.validate_user_page(page)?;
             if !self.mapped_pages[..self.mapped_count].contains(&page) {
                 return Err(PagingError::NotMapped);
             }
@@ -607,6 +714,18 @@ fn validate_user_page_address(address: u64) -> Result<(), PagingError> {
     }
     if address < USER_MIN_ADDRESS || address >= USER_ADDRESS_LIMIT || !is_canonical(address) {
         return Err(PagingError::NonCanonicalAddress);
+    }
+    Ok(())
+}
+
+fn validate_user_page_in_space(
+    address: u64,
+    reserved_slots: &[u64; ENTRY_COUNT / 64],
+) -> Result<(), PagingError> {
+    validate_user_page_address(address)?;
+    let pml4_index = indices(address)[0];
+    if reserved_slots[pml4_index / 64] & (1u64 << (pml4_index % 64)) != 0 {
+        return Err(PagingError::ReservedUserAddress);
     }
     Ok(())
 }
@@ -721,6 +840,67 @@ mod tests {
     use super::{indices, is_canonical, merge_parent_flags, PageFlags, NO_EXECUTE, USER, WRITABLE};
 
     #[test]
+    fn failed_map_restores_parent_permissions() {
+        use super::{ActivePageTable, PagingError, HUGE_PAGE, PRESENT};
+        use crate::mm::frame::{self, FrameMemoryRegion};
+        use crate::mm::mapper::PhysicalMemoryMapper;
+        use core::ptr::NonNull;
+
+        const BASE: u64 = 0x10_0000;
+        const BACKING_BYTES: usize = 8 * 1024 * 1024;
+
+        #[repr(align(4096))]
+        struct Backing([u8; BACKING_BYTES]);
+
+        struct Region;
+        impl FrameMemoryRegion for Region {
+            fn start(&self) -> u64 { BASE }
+            fn end(&self) -> u64 { BASE + BACKING_BYTES as u64 }
+            fn is_usable(&self) -> bool { true }
+        }
+
+        struct Mapper { base: u64, length: usize, pointer: NonNull<u8> }
+        unsafe impl PhysicalMemoryMapper for Mapper {
+            unsafe fn map_physical(&self, address: u64, size: usize) -> Option<NonNull<u8>> {
+                let offset = usize::try_from(address.checked_sub(self.base)?).ok()?;
+                if offset.checked_add(size)? > self.length { return None; }
+                // SAFETY: the checked range lies within this test's leaked backing buffer.
+                NonNull::new(unsafe { self.pointer.as_ptr().add(offset) })
+            }
+        }
+
+        // SAFETY: Backing contains only bytes; zero is a valid initial page-table image.
+        let layout = std::alloc::Layout::new::<Backing>();
+        let pointer = unsafe { std::alloc::alloc_zeroed(layout).cast::<Backing>() };
+        assert!(!pointer.is_null());
+        // SAFETY: the backing is intentionally leaked for the 'static mappings held by tests.
+        let backing = unsafe { &mut *pointer };
+        let backing_pointer = NonNull::new(backing.0.as_mut_ptr()).unwrap();
+        let mapper = Mapper { base: BASE, length: BACKING_BYTES, pointer: backing_pointer };
+        // SAFETY: mapper and memory region cover the same dedicated test buffer.
+        unsafe { frame::init(&[Region], &mapper) }.unwrap();
+
+        let root_phys = frame::alloc_frame().unwrap();
+        let pdpt_phys = frame::alloc_frame().unwrap();
+        let phys_offset = backing_pointer.as_ptr() as u64 - BASE;
+        let mut page_table = ActivePageTable { root_phys, phys_offset };
+        let root = unsafe { page_table.table(root_phys).unwrap() };
+        let pdpt = unsafe { page_table.table(pdpt_phys).unwrap() };
+        let original_parent = pdpt_phys | PRESENT | WRITABLE | NO_EXECUTE;
+        unsafe {
+            (*root)[0] = original_parent;
+            (*pdpt)[1] = PRESENT | HUGE_PAGE | NO_EXECUTE;
+        }
+
+        assert_eq!(
+            page_table.map_4k(0x4000_0000, BASE, PageFlags::USER_CODE),
+            Err(PagingError::HugePageConflict),
+        );
+        assert_eq!(unsafe { (*root)[0] }, original_parent);
+        assert_eq!(unsafe { (*pdpt)[1] }, PRESENT | HUGE_PAGE | NO_EXECUTE);
+    }
+
+    #[test]
     fn splits_virtual_address_into_four_indices() {
         assert_eq!(indices(0), [0, 0, 0, 0]);
         assert_eq!(indices(0x0000_7fff_ffff_f000), [255, 511, 511, 511]);
@@ -752,6 +932,42 @@ mod tests {
         assert_eq!(validate_user_page_address(0x4000_0001), Err(PagingError::UnalignedAddress));
         assert_eq!(validate_user_page_address(0x1000), Err(PagingError::NonCanonicalAddress));
         assert_eq!(validate_user_page_address(0x0000_8000_0000_0000), Err(PagingError::NonCanonicalAddress));
+    }
+
+    #[test]
+    fn rejects_user_mappings_in_inherited_kernel_pml4_slots() {
+        use super::{validate_user_page_in_space, PagingError};
+        let mut reserved = [0u64; 8];
+        for index in [2usize, 5] {
+            reserved[index / 64] |= 1u64 << (index % 64);
+        }
+
+        assert_eq!(validate_user_page_in_space(0x0000_0100_0000_0000, &reserved), Err(PagingError::ReservedUserAddress));
+        assert_eq!(validate_user_page_in_space(0x0000_0280_0000_0000, &reserved), Err(PagingError::ReservedUserAddress));
+        assert_eq!(validate_user_page_in_space(0x4000_0000, &reserved), Ok(()));
+        assert_eq!(validate_user_page_in_space(0x0000_7fff_ffff_f000, &reserved), Ok(()));
+    }
+
+    #[test]
+    fn validates_full_user_ranges_before_copying() {
+        use super::{AddressSpace, PagingError, MAX_USER_PAGES};
+        let mut mapped_pages = [0u64; MAX_USER_PAGES];
+        mapped_pages[0] = 0x400000;
+        mapped_pages[1] = 0x401000;
+        let mut reserved_user_slots = [0u64; 8];
+        reserved_user_slots[2 / 64] |= 1u64 << (2 % 64);
+        let space = AddressSpace {
+            root_phys: 0,
+            phys_offset: 0,
+            reserved_user_slots,
+            mapped_pages,
+            mapped_count: 2,
+        };
+
+        assert_eq!(space.validate_user_range(0x400ff0, 32), Ok(()));
+        assert_eq!(space.validate_user_range(0x400ff0, 0x2020), Err(PagingError::NotMapped));
+        assert_eq!(space.validate_user_range(0x10000000000, 1), Err(PagingError::ReservedUserAddress));
+        assert_eq!(space.validate_user_range(0xffff_ffff_ffff_ffff, 0), Ok(()));
     }
 
     #[test]

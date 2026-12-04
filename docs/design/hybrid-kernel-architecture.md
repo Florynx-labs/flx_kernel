@@ -60,7 +60,7 @@ Current state:
 The memory subsystem owns physical frame allocation, page-table structures, virtual-range reservations, kernel heap arenas, and user address-space ownership. Page-table mutations must specify ownership, permissions, TLB invalidation, and rollback behavior.
 
 Current state:
-- **Implemented foundations:** x86_64 bitmap frame allocator, early/growing heap, 4 KiB mapping operations, user address-space creation and ELF loading.
+- **Implemented foundations:** x86_64 bitmap frame allocator, early heap, and bounded frame-backed growth arenas in the kernel-image PML4 slot shared with Ring 3 roots; empty undersized arenas are reclaimed and their virtual ranges reused when capacity is reached. The Ring 3 smoke checks heap access after switching CR3, and its opt-in saturation test fills all 64 arena slots, frees them, then validates a larger allocation. Four-level 4 KiB map failures restore modified parent permissions and detach newly created tables; user address-space creation/ELF loading rejects every inherited or kernel-reserved PML4 slot. Failed range maps remove their leaf mappings; empty intermediate tables are retained for reuse until address-space destruction.
 - **Not implemented:** complete multi-process address-space lifecycle, SMP TLB shootdowns, per-CPU address-space tracking, IOMMU-backed DMA isolation.
 
 ### 3.3 Tasks and scheduling
@@ -68,8 +68,8 @@ Current state:
 Task/thread objects own saved context, kernel stack, address-space reference, state, and scheduling metadata. Scheduler policy stays architecture-neutral; low-level context save/restore is delegated to the HAL.
 
 Current state:
-- **Experimental:** scheduler policy scaffolding and a single-task Ring 3 launch path.
-- **Not implemented:** production context switching, preemption, process teardown/reaping, SMP scheduling, CPU affinity.
+- **Experimental:** allocation-free 64-task round-robin policy; x86_64 single-core PIT preemption for kernel tasks; FXSAVE/FXRSTOR context preservation; frame-backed 16 KiB task stacks with an unmapped guard page; exited kernel-task reaping and slot/stack reuse; and a separate single-task Ring 3 ELF smoke path. QEMU checks preemption, two distinct MXCSR states, task exit/reaping, and Ring 3 syscall output.
+- **Not implemented:** user-process scheduling or teardown, SMP scheduling, CPU affinity, XSAVE/AVX state management, and production-grade wait/blocking primitives.
 
 ### 3.4 IPC and capabilities
 
@@ -112,9 +112,9 @@ Do not optimize based on intuition alone. Establish reproducible baselines for:
 - address-space activation and TLB invalidation cost;
 - lock acquisition latency and contention;
 - interrupt-to-handler latency;
-- scheduler dispatch latency once context switching exists.
+- scheduler dispatch latency, including context lookup and FPU-state copy.
 
-Record CPU model, QEMU version/configuration, memory size, compiler/toolchain, iteration count, and percentile statistics. Every optimization must include correctness tests and before/after measurements. Host-side microbenchmarks must not be presented as hardware/kernel measurements.
+Record CPU model, QEMU version/configuration, memory size, compiler/toolchain, iteration count, and percentile statistics. The initial scheduler dispatch sample is documented in `benchmarks/results/qemu/scheduler-dispatch-release-20261203.md`; its 32-switch QEMU averages have large host-scheduling variance and are a baseline only, not evidence for a speedup. Every optimization must include correctness tests and before/after measurements. Host-side microbenchmarks must not be presented as hardware/kernel measurements.
 
 ## 7. Architecture support matrix
 

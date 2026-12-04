@@ -3,7 +3,11 @@ name = "flx-kernel"
 version.workspace = true
 authors.workspace = true
 edition.workspace = true
-license.workspace = true
+description.workspace = true
+license-file.workspace = true
+repository.workspace = true
+homepage.workspace = true
+readme.workspace = true
 
 [dependencies]
 bootloader_api = "0.11.17"
@@ -16,3 +20,5 @@ map-physical-memory = true
 [features]
 default = []
 userspace-smoke = []
+# Linear scheduler scan retained as an A/B reference for the bitmap implementation.
+scheduler-linear = []

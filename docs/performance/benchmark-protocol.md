@@ -54,6 +54,7 @@ median/p95/p99, and any deviations from this protocol.
 
 Run `bash tools/benchmarks/run-host-memory.sh` to collect repeatable host-side samples for:
 - physical frame allocate/free batches;
+- frame allocate/free batches in a fragmented pool with alternating free frames;
 - heap allocate/free batches at 32, 128, and 512 bytes.
 
 The runner records the commit, Rust compiler version, host OS/architecture, warm-up count,

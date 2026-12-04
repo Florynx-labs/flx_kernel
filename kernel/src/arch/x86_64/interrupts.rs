@@ -3,8 +3,8 @@
 //! Stable Rust has no `extern "x86-interrupt"` ABI, so every vector gets a tiny assembly
 //! stub that normalizes the stack (pushes a dummy error code when the CPU does not),
 //! pushes the vector number and all general-purpose registers, then calls
-//! [`flx_interrupt_dispatch`] with a pointer to an [`InterruptFrame`]. The same frame
-//! layout will later be reused for context switching (scheduler, v0.4.0).
+//! [`flx_interrupt_dispatch`] with a pointer to an [`InterruptFrame`]. The dispatcher returns
+//! the frame to resume, allowing timer preemption between single-core kernel tasks.
 
 use core::arch::global_asm;
 use core::sync::atomic::{AtomicUsize, Ordering};
@@ -38,8 +38,26 @@ pub struct InterruptFrame {
     pub rip: u64,
     pub cs: u64,
     pub rflags: u64,
-    pub rsp: u64,
-    pub ss: u64,
+}
+
+impl InterruptFrame {
+    /// Returns the interrupted stack pointer and stack selector.
+    pub fn interrupted_stack(&self) -> (u64, u64) {
+        let has_hardware_stack = self.cs & 3 != 0 || matches!(self.vector, 2 | 8 | 14);
+        if has_hardware_stack {
+            // SAFETY: Ring transitions and the three configured IST vectors push both words
+            // directly after the 160-byte register/vector/iret frame.
+            let words = unsafe { (self as *const Self).cast::<u64>().add(20) };
+            // SAFETY: The hardware stack frame contains valid RSP and SS words here.
+            unsafe { (words.read(), words.add(1).read()) }
+        } else {
+            let rsp = (self as *const Self as usize + core::mem::size_of::<Self>()) as u64;
+            let ss: u16;
+            // SAFETY: Reading SS is a side-effect-free selector read at CPL0.
+            unsafe { core::arch::asm!("mov {0:x}, ss", out(reg) ss, options(nomem, nostack, preserves_flags)); }
+            (rsp, ss as u64)
+        }
+    }
 }
 
 /// Handler signature for registered vectors.
@@ -96,6 +114,13 @@ global_asm!(
 
     .balign 16
     flx_isr_common:
+        cmp qword ptr [rsp], 2
+        je .Lflx_nmi_fpu_save
+        fxsave64 [rip + {irq_fpu_scratch}]
+        jmp .Lflx_fpu_saved
+    .Lflx_nmi_fpu_save:
+        fxsave64 [rip + {nmi_fpu_scratch}]
+    .Lflx_fpu_saved:
         push rax
         push rbx
         push rcx
@@ -116,7 +141,15 @@ global_asm!(
         and rsp, -16
         cld
         call {dispatch}
-        mov rsp, r12
+        mov rsp, rax
+        cmp qword ptr [rsp + 120], 2
+        jne .Lflx_restore_irq_fpu
+        lea rcx, [rip + {nmi_fpu_scratch}]
+        jmp .Lflx_restore_fpu
+    .Lflx_restore_irq_fpu:
+        mov rcx, qword ptr [rip + {irq_fpu_restore}]
+    .Lflx_restore_fpu:
+        fxrstor64 [rcx]
         pop r15
         pop r14
         pop r13
@@ -149,6 +182,9 @@ global_asm!(
     .noaltmacro
     "#,
     dispatch = sym flx_interrupt_dispatch,
+    irq_fpu_scratch = sym super::context::IRQ_FPU_SCRATCH,
+    nmi_fpu_scratch = sym super::context::NMI_FPU_SCRATCH,
+    irq_fpu_restore = sym super::context::IRQ_FPU_RESTORE,
 );
 
 extern "C" {
@@ -210,28 +246,48 @@ const EXCEPTION_NAMES: [&str; 32] = [
 ];
 
 /// Single Rust entry point for every interrupt and exception.
-extern "C" fn flx_interrupt_dispatch(frame: *mut InterruptFrame) {
+extern "C" fn flx_interrupt_dispatch(frame: *mut InterruptFrame) -> *mut InterruptFrame {
     // SAFETY: The stub passes a pointer to the frame it just built on the current stack.
     let frame = unsafe { &mut *frame };
     let vector = frame.vector as usize;
+    let current_frame = frame as *mut InterruptFrame;
+    crate::arch::x86_64::context::select_fpu_scratch(vector);
 
-    if vector < 32 {
+    let resume_frame = if vector < 32 {
         handle_exception(frame);
+        current_frame
     } else if (IRQ_BASE as usize..IRQ_BASE as usize + 16).contains(&vector) {
         let irq = (vector - IRQ_BASE as usize) as u8;
         // Spurious IRQ 7 / 15: acknowledge nothing (except the master for IRQ 15).
         if pic::is_spurious(irq) {
-            return;
+            current_frame
+        } else {
+            if let Some(handler) = handler_for(vector) {
+                handler(frame);
+            }
+            pic::end_of_interrupt(irq);
+            if irq == 0 {
+                crate::arch::x86_64::context::on_timer_interrupt(frame)
+            } else {
+                current_frame
+            }
         }
-        if let Some(handler) = handler_for(vector) {
-            handler(frame);
-        }
-        pic::end_of_interrupt(irq);
+    } else if vector == crate::arch::x86_64::context::TASK_EXIT_VECTOR as usize {
+        crate::arch::x86_64::context::on_task_exit_interrupt(frame)
     } else if let Some(handler) = handler_for(vector) {
         handler(frame);
+        current_frame
     } else {
         crate::kwarn!("Unhandled interrupt vector {}", vector);
+        current_frame
+    };
+
+    // An NMI may have run during this dispatcher and changed the shared restore selector.
+    // Re-select this interrupt's scratch state unless the timer explicitly chose another task.
+    if resume_frame == current_frame {
+        crate::arch::x86_64::context::select_fpu_scratch(vector);
     }
+    resume_frame
 }
 
 fn handle_exception(frame: &mut InterruptFrame) {
@@ -258,6 +314,7 @@ fn dump_frame(f: &InterruptFrame) {
     // CR2 is overwritten by any nested page fault. Capture it before logging, because the
     // logger may touch a mapping that is missing in the newly activated address space.
     let fault_address = if f.vector == 14 { Some(cpu::read_cr2()) } else { None };
+    let (interrupted_rsp, interrupted_ss) = f.interrupted_stack();
     crate::kerror!(
         "EXCEPTION {} (vector {}), error={:#x}, CR2={:#018x}, RIP={:#018x}, CS={:#06x}, RSP={:#018x}, SS={:#06x}, RFLAGS={:#x}",
         name,
@@ -266,8 +323,8 @@ fn dump_frame(f: &InterruptFrame) {
         fault_address.unwrap_or(0),
         f.rip,
         f.cs,
-        f.rsp,
-        f.ss,
+        interrupted_rsp,
+        interrupted_ss,
         f.rflags
     );
     if f.vector == 14 {

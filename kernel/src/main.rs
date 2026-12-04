@@ -6,6 +6,8 @@
 #![no_std]
 #![no_main]
 
+extern crate alloc;
+
 pub mod arch;
 pub mod boot;
 pub mod drivers;
@@ -14,7 +16,7 @@ pub mod logging;
 pub mod mm;
 
 #[global_allocator]
-static GLOBAL_ALLOCATOR: mm::heap::KernelHeap = mm::heap::KernelHeap::new();
+pub(crate) static GLOBAL_ALLOCATOR: mm::heap::KernelHeap = mm::heap::KernelHeap::new();
 pub mod sync;
 pub mod task;
 
@@ -46,7 +48,16 @@ fn kernel_main(boot_info: &'static mut BootInfo) -> ! {
     //    Firmware interrupt state is not part of the kernel's runtime contract.
     arch::disable_local_interrupts();
 
-    // 1. Initialize COM1 Serial port first (before any other output).
+    match arch::x86_64::cpu::init_fpu() {
+        Ok(()) => {}
+        Err(error) => {
+            drivers::serial::SERIAL1.lock().init();
+            crate::serial_println!("[ERROR] Required x86_64 FPU/SSE state unavailable: {:?}", error);
+            arch::halt_forever();
+        }
+    }
+
+    // 1. Initialize COM1 Serial port before any normal output.
     drivers::serial::SERIAL1.lock().init();
 
     // Initialize the fixed kernel heap before the remaining subsystems. It is backed by a
@@ -80,6 +91,7 @@ fn kernel_main(boot_info: &'static mut BootInfo) -> ! {
 
     // 5. Initialize Logger (dual-output: Serial COM1 + Framebuffer).
     logging::init(LevelFilter::Info);
+    kok!("x86_64 FPU/SSE state (FXSAVE/FXRSTOR enabled)");
 
     // The allocator must be usable before any subsystem can rely on heap allocations.
     match heap_init {
@@ -170,6 +182,11 @@ fn kernel_main(boot_info: &'static mut BootInfo) -> ! {
                                 ),
                                 Err(e) => kerror!("Heap growth self-test FAILED: {}", e),
                             }
+                            #[cfg(feature = "userspace-smoke")]
+                            match mm::heap::growth_reclaim_self_test(&GLOBAL_ALLOCATOR) {
+                                Ok(()) => kok!("Heap growth reclaimed an empty arena at capacity"),
+                                Err(e) => kerror!("Heap growth reclaim self-test FAILED: {}", e),
+                            }
                         }
                         Err(e) => kerror!("Heap growth unavailable: {:?}", e),
                     }
@@ -184,7 +201,7 @@ fn kernel_main(boot_info: &'static mut BootInfo) -> ! {
     // This deliberately translates existing kernel text and does not modify live mappings.
     if let Some(offset) = phys_offset {
         let active_table = unsafe { mm::paging::ActivePageTable::current(offset) };
-        let probe = kernel_main as usize as u64;
+        let probe = kernel_main as *const () as usize as u64;
         match active_table.translate(probe) {
             Ok(Some(physical)) => kok!(
                 "Paging (active CR3, kernel VA {:#x} -> PA {:#x})",
@@ -218,6 +235,25 @@ fn kernel_main(boot_info: &'static mut BootInfo) -> ! {
         );
     } else {
         kerror!("Timer IRQ: no ticks received");
+    }
+
+    // Exercise the architecture-neutral round-robin policy before wiring it to PIT preemption.
+    let mut scheduler = task::Scheduler::default();
+    let first_task = scheduler.add_task().expect("scheduler capacity");
+    let second_task = scheduler.add_task().expect("scheduler capacity");
+    let first_selected = scheduler.schedule_next();
+    let yielded_to = scheduler.yield_current().unwrap_or(None);
+    if first_selected == Some(first_task) && yielded_to == Some(second_task) {
+        kok!("Scheduler policy (round-robin yield dispatched next task)");
+    } else {
+        kerror!("Scheduler policy self-test failed");
+    }
+    if let Some(offset) = phys_offset {
+        if arch::x86_64::context::start_preemptive_demo(offset) {
+            kok!("PIT scheduler armed (boot + two kernel workers with guarded stacks)");
+        }
+    } else {
+        kerror!("PIT scheduler not started: task stacks require the physical-memory mapping");
     }
     kok!("Keyboard IRQ (PS/2, press a key to test)");
 
@@ -255,11 +291,41 @@ fn kernel_main(boot_info: &'static mut BootInfo) -> ! {
 
     // 11. Idle loop: the HAL supplies the architecture-specific low-power wait.
     //     Keyboard polling remains part of the current x86_64 bring-up path.
+    #[cfg(not(feature = "userspace-smoke"))]
+    {
+    let mut preemption_round_trip_reported = false;
     loop {
         while let Some(c) = drivers::keyboard::read_char() {
             crate::serial_print!("{}", c as char);
             crate::fb_print!("{}", c as char);
         }
-        arch::halt_forever();
+        if arch::x86_64::context::reap_exited_test_worker() {
+            kok!("Exited task reaped after context switch");
+            match arch::x86_64::context::spawn_replacement_worker() {
+                Ok(_) => kok!("Reaped context slot reused for a new task"),
+                Err(error) => {
+                    kerror!("Could not reuse reaped context slot: {:?}", error);
+                    arch::halt_forever();
+                }
+            }
+        }
+        if !preemption_round_trip_reported && arch::x86_64::context::workers_fpu_validated() {
+            let (samples, min_cycles, average_cycles, max_cycles) =
+                arch::x86_64::context::switch_cycle_metrics();
+            if samples >= 30 {
+                if !arch::x86_64::context::boot_mxcsr_is_valid() {
+                    kerror!("Boot task MXCSR was not preserved across timer preemption");
+                    arch::halt_forever();
+                }
+                preemption_round_trip_reported = true;
+                crate::serial_println!(
+                    "[PERF] PIT task-switch dispatch: min/avg/max {}/{}/{} TSC ticks over {} switches",
+                    min_cycles, average_cycles, max_cycles, samples
+                );
+                kok!("Timer preemption round trip and FPU state passed");
+            }
+        }
+        arch::wait_for_interrupt();
+    }
     }
 }

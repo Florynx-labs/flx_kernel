@@ -20,6 +20,9 @@ pub trait CpuArchitecture {
     /// Return the hardware identifier of the current logical CPU.
     fn logical_cpu_id() -> u64;
 
+    /// Wait until a local interrupt or architecture event makes this CPU runnable again.
+    fn wait_for_interrupt();
+
     /// Stop execution permanently on the current CPU.
     fn halt_forever() -> !;
 

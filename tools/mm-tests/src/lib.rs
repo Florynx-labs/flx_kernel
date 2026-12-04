@@ -17,7 +17,7 @@ pub mod arch {
     }
 
     pub unsafe fn invalidate_tlb_page(_address: u64) {
-        panic!("hardware TLB invalidation is unavailable in host tests")
+        // The page-table rollback unit test operates on an inactive fake page table.
     }
 }
 

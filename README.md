@@ -3,210 +3,106 @@
 </p>
 
 <p align="center">
-  <strong>FLX Kernel</strong> &mdash; A modern, modular, high-performance general-purpose OS kernel in Rust <code>no_std</code><br/>
-  Developed by <strong>Florynx Labs</strong>
+  <strong>FLX Kernel</strong> — le noyau Rust de Florynx Labs pour bâtir FLX OS<br/>
+  Un projet malien, conçu pour devenir portable, frugal et généraliste
 </p>
 
 <p align="center">
   <a href="https://github.com/Florynx-labs/flx_kernel/actions/workflows/ci.yml"><img src="https://github.com/Florynx-labs/flx_kernel/actions/workflows/ci.yml/badge.svg" alt="CI"/></a>
   <img src="https://img.shields.io/badge/version-v0.2.0-blue?style=flat-square" alt="v0.2.0"/>
-  <img src="https://img.shields.io/badge/arch-x86__64-lightgrey?style=flat-square" alt="x86_64"/>
-  <img src="https://img.shields.io/badge/boot-UEFI-orange?style=flat-square" alt="UEFI"/>
+  <img src="https://img.shields.io/badge/validated-x86__64%20%2B%20QEMU-lightgrey?style=flat-square" alt="x86_64 validated in QEMU"/>
   <img src="https://img.shields.io/badge/runtime-Rust_no__std-red?style=flat-square" alt="Rust no_std"/>
-  <img src="https://img.shields.io/badge/license-MIT-green?style=flat-square" alt="MIT"/>
+  <img src="https://img.shields.io/badge/license-Florynx%20custom-orange?style=flat-square" alt="Florynx custom license"/>
 </p>
 
----
+**L’ambition de Florynx Labs est de construire le « Linux malien » : un système d’exploitation généraliste conçu au Mali, écrit en Rust et adapté aux besoins du pays comme aux usages internationaux.** FLX Kernel est un nouveau noyau; il n’est ni un dérivé du noyau Linux ni une promesse de compatibilité avec Linux.
 
-## Vision
+Nous voulons qu’il puisse évoluer des ordinateurs modestes et systèmes embarqués vers les postes de travail et serveurs, puis vers plusieurs architectures. La portabilité, la consommation mémoire et les performances sont des objectifs à mesurer. Le prototype actuel ne les a pas encore démontrés sur une large gamme de matériel.
 
-FLX Kernel is engineered as a foundational technology base designed to evolve into several operating system distributions of the **FLX OS** ecosystem:
+## État du projet
 
-| Distribution | Purpose |
-|---|---|
-| **FLX Desktop** | Modern interactive workstation OS |
-| **FLX Server** | High-throughput, secure server platform |
-| **FLX Lite / Embedded** | Low-footprint, real-time capable systems |
-| **FLX Dev / Edu** | Development, research, and educational platforms |
+**Version : 0.2.0 — prototype x86_64 en développement actif.** Le noyau démarre avec UEFI sous QEMU/OVMF. Le chemin validé comprend les interruptions, un allocateur de frames, un heap à croissance bornée, des tables de pages x86_64, le préemptage de tâches kernel, la sauvegarde FPU de base et un smoke test ELF Ring 3.
 
----
+Le dépôt ne contient pas encore un système d’exploitation complet prêt pour des utilisateurs ou une production. En particulier :
 
-## Current Status (v0.2.0 + v0.3.0 memory foundations)
+- **x86_64** est le seul démarrage complet du noyau validé. Le chemin matériel actuel utilise PIC/PIT, UART 16550 et clavier PS/2.
+- **Ring 3** est une démonstration à tâche unique. Le syscall `write` est validé; l’ABI syscall, la sortie de processus, le chargement multi-processus et le reaper ne sont pas prêts pour la production.
+- **AArch64** dispose d’une image UEFI de smoke test indépendante. Le noyau FLX complet ne démarre pas encore sur cette architecture.
+- **RISC-V** est au stade de vérifications isolées de primitives; aucun démarrage du noyau complet n’est validé.
+- **Stockage, systèmes de fichiers, réseau, APIC, SMP et modèle général de pilotes** restent à construire.
+- **La frugalité n’est pas encore chiffrée** : il manque des budgets mémoire/CPU reproductibles et des mesures sur du matériel modeste.
 
-- **Target**: `x86_64-unknown-none`
-- **Boot Protocol**: UEFI (64-bit Long Mode, OVMF)
-- **Runtime**: Pure Rust `#![no_std]` — zero C runtime dependency
-- **Console Output**:
-  - Serial 16550 UART COM1 (115200 baud, 8N1) with ANSI colors
-  - Graphical Framebuffer Console (GOP, 8×16 monospace font, 24-bit RGB colors, automatic scrolling)
-- **Diagnostics**:
-  - Panic handler with file/line/column location, CPU state dump, and guaranteed CPU halt
-  - Structured dual-target logging: `[OK]` `[INFO]` `[WARN]` `[ERROR]` `[DEBUG]`
-  - CPU exception handler with full register dump (page fault reports CR2 and error bits)
-- **CPU tables**: GDT + 64-bit TSS (IST stacks for double fault and NMI), IDT with 256 vectors
-- **Interrupts**: 8259 PIC remapped to vectors 32–47 (spurious IRQ handling), PIT system timer at 100 Hz, PS/2 keyboard (scancode set 1, US layout, ring buffer)
-- **Physical memory**: UEFI memory map parsing and a bitmap **physical frame allocator** (4 KiB frames, double-free detection, protection against freeing reserved frames, boot-time self-test)
-- **User-mode foundation**: initial Ring 3 IRETQ transition, bounded four-page user stack preparation, dedicated single-task ring-0 interrupt stack, and a DPL3 `int 0x80` gate; not yet a scheduler or production process manager
-- **Syscall foundation**: minimal `getpid` (PID 1), an exit-request flag, explicit `ENOSYS` for unsupported calls, and a bounded `write` to serial output (up to 1 KiB per call) using validated user-page ownership and a kernel-side copy; full process teardown and scheduling are not implemented
-- **Virtual memory foundation**: inspect active CR3 tables; translate 4 KiB / 2 MiB / 1 GiB mappings; map and unmap 4 KiB pages; invalidate TLB after edits; propagate writable/user/NX requirements through intermediate entries; create isolated user address spaces with private lower-half page tables and shared supervisor-only kernel mappings
-- **ELF64 userspace launch foundation**: bounded parser and transactional PT_LOAD mapper for static little-endian x86_64 ET_EXEC images; copies segment bytes into isolated user pages, leaves BSS zero-filled, applies user/write/NX permissions, and rolls back newly mapped pages on load failure. `mm::process::UserProcess` now prepares an isolated address space, loads the ELF, builds a four-page user stack, and exposes an explicit unsafe one-way Ring 3 launch; it is not automatically invoked during boot and has no scheduler or process reaper yet
-- **Kernel heap**: a thread-safe first-fit allocator with a 1 MiB static early arena plus on-demand, zeroed, frame-backed heap arenas mapped into a probed virtual window after the physical frame allocator is ready; bounded arena count and size, allocation routing, and boot-time smoke tests
-- **Virtual range allocator**: fixed-capacity, bitmap-backed contiguous virtual-page reservation with bounds, alignment, canonical-address, and double-free checks; does not map pages by itself
-- **Sync**: IRQ-safe `Spinlock<T>` (local interrupts are disabled while the lock is held)
-- **Tests / CI**: Python source-contract regression tests and Rust host-side memory tests run before the kernel build and headless QEMU/OVMF boot validation
-- **AArch64 bring-up (experimental)**: a separate `aarch64-unknown-uefi` first-stage image exercises the production AArch64 CPU primitives, EL1 exception vectors, and Generic Timer/GICv3 tick path on QEMU `virt`. This is not a full FLX kernel boot; the dedicated CI job must pass before runtime support is claimed.
+Le smoke test release de référence :
 
-**Not implemented yet**: multi-task scheduling, safe user-pointer copy-in/copy-out, complete process exit/reaping semantics, safe user-pointer copy-in/copy-out, complete process exit/reaping semantics, and a production syscall ABI; heap arenas are bounded and independently managed (they do not yet form one contiguous expandable heap); Local APIC / IO-APIC and SMP, VFS/filesystems, networking, and a broad driver model. These are planned in staged milestones; the current paging API is an early foundation, not complete virtual memory management.
-
----
-
-## Repository Structure
-
-```
-flx-kernel/
-├── Cargo.toml                  # Workspace manifest
-├── rust-toolchain.toml         # Rust toolchain pinning (stable)
-├── README.md                   # Project overview & quickstart
-├── LICENSE                     # MIT License
-├── asset/                      # Project assets (logo, cover)
-├── kernel/                     # Kernel core (no_std, x86_64-unknown-none)
-│   ├── Cargo.toml
-│   └── src/
-│       ├── main.rs             # Kernel entry point
-│       ├── panic.rs            # Kernel panic diagnostics & CPU halt
-│       ├── logging.rs          # Dual serial & framebuffer logging macros
-│       ├── arch/x86_64/        # CPUID, port I/O, GDT/TSS, IDT, interrupt stubs & dispatch
-│       ├── boot/               # BootInfo & UEFI memory map parsing
-│       ├── drivers/            # 16550 UART, 8259 PIC, PIT timer, PS/2 keyboard
-│       ├── framebuffer/        # Linear framebuffer writer & 8×16 bitmap font
-│       ├── mm/                 # Frame allocator, paging, virtual-range allocator
-│       └── sync/               # Bare-metal IRQ-safe Spinlock<T>
-├── tools/
-│   ├── runner/                 # Host tool to build UEFI disk & run QEMU
-│   ├── mm-tests/               # Host-side Rust tests for memory-management algorithms
-│   ├── tests/                  # Python regression tests for allocator safety contracts
-│   └── ci/                     # Boot validation script used by CI
-└── docs/                       # Technical documentation
-    ├── architecture.md         # Global architecture & roadmap
-    └── boot.md                 # UEFI boot protocol documentation
+```powershell
+$env:RUSTC_BOOTSTRAP = '1'
+cargo run --package flx-runner -- --release --userspace-smoke
 ```
 
----
+Il démarre QEMU avec la fenêtre visible. Le test CI headless vérifie les marqueurs UEFI, paging, heap et Ring 3.
 
-## Quickstart
+## Architecture et prochaines phases
 
-### Prerequisites
-- **Rust stable** with target `x86_64-unknown-none`
-- **QEMU** (`qemu-system-x86_64`)
+FLX vise un **noyau monolithique modulaire**, avec des services isolés en espace utilisateur lorsque l’IPC, les capacités et l’isolation matérielle seront prêts. Les détails et les limites actuelles sont dans [l’architecture](docs/design/hybrid-kernel-architecture.md) et [l’état multi-architecture](docs/architecture/multiarch-implementation-status.md).
+
+Les principes produit, critères de frugalité et gates de portabilité sont dans [Vision produit](docs/vision.md).
+
+1. **Stabiliser les fondations** — cycles de vie mémoire, espace utilisateur, syscall, préemption et reaping; tests de panne et invariants.
+2. **Mesurer avant d’optimiser** — latence et débit du kernel, p95/p99, coût mémoire et comportement sous charge; séparer mesures host et QEMU.
+3. **Porter proprement** — handoff de démarrage neutre, puis démarrage réel du noyau complet sur AArch64; concevoir les autres backends à partir de matériel et tests réels.
+4. **Ajouter les pilotes** — interfaces de périphériques, gestion des interruptions et mémoire DMA, avec des tests QEMU ou matériels pour chaque pilote.
+5. **Construire FLX OS** — processus, ABI stable, VFS, stockage, réseau, outils et environnement utilisateur.
+
+L’objectif « s’adapter partout » signifie des contrats d’architecture explicites et des backends réellement validés, pas annoncer le support d’un processeur parce qu’il compile. L’objectif « ne rien consommer » devient une ingénierie de budgets : mémoire de base, mémoire par processus, temps CPU au repos et charge, puis consommation énergétique mesurée sur du matériel. Aucun logiciel ne consomme littéralement zéro ressource.
+
+## Construire et lancer
+
+### Prérequis
+
+- Rust stable et la cible `x86_64-unknown-none`;
+- QEMU `qemu-system-x86_64` et firmware OVMF (téléchargé par le runner);
+- `RUSTC_BOOTSTRAP=1` pour le build `bootloader` de ce dépôt.
 
 ```bash
 rustup target add x86_64-unknown-none
+RUSTC_BOOTSTRAP=1 cargo build --package flx-kernel --target x86_64-unknown-none
+RUSTC_BOOTSTRAP=1 cargo run --package flx-runner -- --release
 ```
 
-### Build the Kernel
+`cargo run --package flx-runner -- --release --no-run` construit l’image UEFI sans ouvrir QEMU. Les options `--userspace-smoke` et `--scheduler-linear` activent respectivement le smoke Ring 3 et le scheduler linéaire de référence.
 
-```bash
-cargo build --package flx-kernel --target x86_64-unknown-none
-```
-
-### Build & Run under QEMU (UEFI + OVMF)
-
-```bash
-cargo run --package flx-runner
-```
-
-> The `bootloader` crate's build script uses `-Z build-std`, which requires a nightly cargo.
-> On the pinned stable toolchain, set `RUSTC_BOOTSTRAP=1` (as CI does), e.g.
-> `RUSTC_BOOTSTRAP=1 cargo run --package flx-runner`
-> (PowerShell: `$env:RUSTC_BOOTSTRAP=1; cargo run --package flx-runner`).
-> OVMF firmware is downloaded automatically into `target/ovmf`.
-
-### Run memory-management tests
+### Tests
 
 ```bash
 cargo test --package flx-mm-tests
+cargo test --package flx-mm-tests --features scheduler-linear
 python3 -m unittest discover -s tools/tests -v
 ```
 
-The Rust harness tests the production memory-management modules on the host, including paging permission helpers and user-address validation, virtual-range management, physical frames, heap allocation, and heap growth sizing/initialization. The Python suite guards key physical-frame allocator safety contracts, including ownership tracking, address validation, and free-frame accounting.
+Les tests Rust exercent les algorithmes mémoire et le modèle scheduler côté host; ils ne mesurent pas le matériel. Les tests Python protègent les contrats source et les attentes CI. Pour la procédure et les limites des benchmarks, voir [le protocole de performance](docs/performance/benchmark-protocol.md).
 
-### Headless boot test (same check as CI)
+### Vérifications CI
 
 ```bash
 RUSTC_BOOTSTRAP=1 tools/ci/check_boot.sh 150
-```
-
-### Ring 3 ELF smoke test (opt-in)
-
-Run a minimal static ELF in Ring 3 under QEMU and verify that its `int 0x80` `write`
-syscall emits `FLX USERSPACE: PASS` to COM1:
-
-```bash
 RUSTC_BOOTSTRAP=1 bash tools/ci/check_userspace_smoke.sh 150
 ```
 
-This is a bring-up test, not a process manager: the payload spins after writing and the
-current `SYS_EXIT` path does not yet switch back to the kernel scheduler.
+Sous Windows, utiliser le runner Cargo pour ouvrir QEMU. Les scripts shell CI sont conçus pour l’environnement Linux de GitHub Actions.
 
-### Build UEFI disk image only (no QEMU launch)
+## Dépôts et documentation
 
-```bash
-cargo run --package flx-runner -- --no-run
-```
+- [`kernel/`](kernel/src) — noyau Rust `no_std`, boot UEFI x86_64;
+- [`tools/runner/`](tools/runner) — construction d’image et lancement QEMU;
+- [`tools/mm-tests/`](tools/mm-tests) et [`tools/tests/`](tools/tests) — validations host;
+- [`docs/architecture.md`](docs/architecture.md) — état des sous-systèmes;
+- [`docs/design/hybrid-kernel-architecture.md`](docs/design/hybrid-kernel-architecture.md) — décisions et jalons d’architecture;
+- [`benchmarks/results/`](benchmarks/results) — échantillons de performance disponibles.
 
-The bootable UEFI disk image is generated at:
-```
-target/flx-kernel-uefi-debug.img
-```
+## Licence et usage commercial
 
----
+Les nouvelles distributions portant cette licence sont disponibles sous la [licence personnalisée Florynx](LICENSE). Les usages personnels, éducatifs et de recherche non commerciaux sont autorisés selon ses conditions. **Tout usage commercial de ces nouvelles distributions requiert un accord écrit signé avec Florynx Labs**, avec l’une des options annuelles : **450 000 USD par an** ou **4,5 % du bénéfice net attribuable à l’usage commercial de FLX Kernel**. La licence détaille la base de calcul et les conditions de l’accord. Les versions et copies publiées auparavant sous MIT restent soumises aux droits accordés par leur licence d’origine; ce changement ne les révoque pas.
 
-## Expected Boot Output
+Cette licence restreint l’usage commercial sans accord payé : le projet est source-available, mais n’est pas distribué sous une licence open source approuvée OSI. Les bibliothèques et autres éléments tiers restent soumis à leurs licences respectives.
 
-Serial console (framebuffer shows the same lines):
-
-```
-==================================================
-FLX KERNEL v0.2.0 (Florynx Labs)
-Architecture: x86_64 (AuthenticAMD)
-Boot:         UEFI
-Runtime:      Rust no_std
-==================================================
-[OK   ] Boot
-[OK   ] CPU (AuthenticAMD)
-[OK   ] Memory map (105 regions, 500 MB usable / 12803 MB total)
-[OK   ] Framebuffer
-[OK   ] GDT + TSS (IST: double fault, NMI)
-[WARN ] Breakpoint at RIP=0x000001000000d425
-[OK   ] IDT + CPU exceptions (breakpoint self-test)
-[OK   ] Frame allocator (130804 frames tracked, 499 MB free)
-[OK   ] Frame allocator self-test
-[OK   ] Timer IRQ (PIT 100 Hz, 10 ticks, uptime 100 ms)
-[OK   ] Keyboard IRQ (PS/2, press a key to test)
-[OK] Kernel initialized.
-```
-
-The `[WARN] Breakpoint` line is expected: it is the deliberate `int3` self-test of the IDT.
-Region counts, memory sizes and the CPU vendor depend on the host/QEMU configuration.
-
----
-
-## Roadmap
-
-| Milestone | Feature |
-|---|---|
-| **v0.1.0** ✅ | UEFI Boot, Framebuffer, Serial, Panic, Logging, Memory Map |
-| **v0.2.0** ✅ | GDT, IDT, CPU Exceptions, Interrupts (Timer, Keyboard), Physical Frame Allocator |
-| **v0.3.0** | Virtual Memory Paging, Kernel Heap, Dynamic Allocator |
-| **v0.4.0** | Cooperative & Preemptive Scheduler, Tasks, Context Switching |
-| **v0.5.0** | Processes, Threads, User/Kernel Separation, Syscall ABI |
-| **v0.6.0** | VFS, Ramdisk/FAT32, Initial Userspace |
-| **v1.0.0** | Multicore SMP, Capabilities Security, FLX OS Release Candidate |
-
----
-
-## License
-
-Licensed under the **MIT License** — see [`LICENSE`](LICENSE) for details.
-
-Copyright © 2026 **Florynx Labs**
+Copyright © 2026 Florynx Labs.

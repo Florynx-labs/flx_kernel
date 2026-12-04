@@ -80,9 +80,8 @@ pub unsafe fn enter_user_mode(root_phys: u64, entry: u64, user_stack: u64) -> ! 
     }
 
     // SAFETY: the static stack is writable and has static lifetime; single-task prototype.
-    let kernel_stack_top = unsafe {
-        core::ptr::addr_of_mut!(USER_TASK_KERNEL_STACK) as u64 + KERNEL_INTERRUPT_STACK_SIZE as u64
-    };
+    let kernel_stack_top =
+        core::ptr::addr_of_mut!(USER_TASK_KERNEL_STACK) as u64 + KERNEL_INTERRUPT_STACK_SIZE as u64;
     // SAFETY: stack is valid, mapped, aligned, and remains alive permanently.
     unsafe { gdt::set_kernel_stack_top(kernel_stack_top); }
 

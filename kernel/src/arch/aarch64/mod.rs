@@ -23,6 +23,13 @@ pub fn halt() -> ! {
     }
 }
 
+/// Waits for an interrupt without permanently trapping the caller in this layer.
+#[cfg(target_arch = "aarch64")]
+pub fn wait_for_interrupt() {
+    // SAFETY: WFI is available at EL1 and resumes when an interrupt is signaled.
+    unsafe { core::arch::asm!("wfi", options(nomem, nostack)); }
+}
+
 /// Masks IRQ exceptions only, preserving the caller's FIQ, SError, and debug mask state.
 #[cfg(target_arch = "aarch64")]
 pub fn disable_interrupts() {
@@ -114,6 +121,8 @@ impl crate::arch::interface::CpuArchitecture for AArch64 {
         // Keep the affinity fields (Aff3:Aff0), excluding MPIDR status/reserved bits.
         mpidr_el1() & 0x0000_00ff_00ff_ffff
     }
+
+    fn wait_for_interrupt() { wait_for_interrupt(); }
 
     fn halt_forever() -> ! { halt() }
 
