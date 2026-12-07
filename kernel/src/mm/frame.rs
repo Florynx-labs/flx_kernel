@@ -61,7 +61,9 @@ pub struct BitmapFrameAllocator {
 }
 
 fn checked_align_up(value: u64, align: u64) -> Option<u64> {
-    value.checked_add(align - 1).map(|value| value & !(align - 1))
+    value
+        .checked_add(align - 1)
+        .map(|value| value & !(align - 1))
 }
 
 const fn align_down(value: u64, align: u64) -> u64 {
@@ -86,14 +88,19 @@ impl BitmapFrameAllocator {
             .max()
             .ok_or(FrameError::NoSpaceForBitmap)?;
 
-        let aligned_max = checked_align_up(max_addr, FRAME_SIZE).ok_or(FrameError::AddressOverflow)?;
-        let total_frames = usize::try_from(aligned_max / FRAME_SIZE).map_err(|_| FrameError::AddressOverflow)?;
+        let aligned_max =
+            checked_align_up(max_addr, FRAME_SIZE).ok_or(FrameError::AddressOverflow)?;
+        let total_frames =
+            usize::try_from(aligned_max / FRAME_SIZE).map_err(|_| FrameError::AddressOverflow)?;
         let words = total_frames.div_ceil(64);
         // Two bitmaps: one records used/free frames; the other records frames actually
         // allocated by this allocator. This prevents freeing firmware/reserved memory.
         let words_u64 = u64::try_from(words).map_err(|_| FrameError::AddressOverflow)?;
-        let metadata_bytes = words_u64.checked_mul(16).ok_or(FrameError::AddressOverflow)?;
-        let metadata_size = checked_align_up(metadata_bytes, FRAME_SIZE).ok_or(FrameError::AddressOverflow)?;
+        let metadata_bytes = words_u64
+            .checked_mul(16)
+            .ok_or(FrameError::AddressOverflow)?;
+        let metadata_size =
+            checked_align_up(metadata_bytes, FRAME_SIZE).ok_or(FrameError::AddressOverflow)?;
         let metadata_frames = metadata_size / FRAME_SIZE;
 
         // Find a usable region (above MIN_PHYS_ADDR) that can host both bitmaps.
@@ -107,19 +114,28 @@ impl BitmapFrameAllocator {
             })
             .ok_or(FrameError::NoSpaceForBitmap)?;
 
-        let bitmap_bytes = words.checked_mul(core::mem::size_of::<u64>())
+        let bitmap_bytes = words
+            .checked_mul(core::mem::size_of::<u64>())
             .ok_or(FrameError::AddressOverflow)?;
         let bitmap_ptr = unsafe { mapper.map_physical(bitmap_phys, bitmap_bytes) }
             .ok_or(FrameError::InvalidMapping)?;
         let allocated_phys = bitmap_phys
-            .checked_add(words_u64.checked_mul(8).ok_or(FrameError::AddressOverflow)?)
+            .checked_add(
+                words_u64
+                    .checked_mul(8)
+                    .ok_or(FrameError::AddressOverflow)?,
+            )
             .ok_or(FrameError::AddressOverflow)?;
         let allocated_ptr = unsafe { mapper.map_physical(allocated_phys, bitmap_bytes) }
             .ok_or(FrameError::InvalidMapping)?;
         let bitmap_start = bitmap_ptr.as_ptr() as usize;
         let allocated_start = allocated_ptr.as_ptr() as usize;
-        let bitmap_end = bitmap_start.checked_add(bitmap_bytes).ok_or(FrameError::AddressOverflow)?;
-        let allocated_end = allocated_start.checked_add(bitmap_bytes).ok_or(FrameError::AddressOverflow)?;
+        let bitmap_end = bitmap_start
+            .checked_add(bitmap_bytes)
+            .ok_or(FrameError::AddressOverflow)?;
+        let allocated_end = allocated_start
+            .checked_add(bitmap_bytes)
+            .ok_or(FrameError::AddressOverflow)?;
         if bitmap_start % core::mem::align_of::<u64>() != 0
             || allocated_start % core::mem::align_of::<u64>() != 0
             || (bitmap_start < allocated_end && allocated_start < bitmap_end)
@@ -128,14 +144,14 @@ impl BitmapFrameAllocator {
         }
         // SAFETY: the mapper contract guarantees each pointer covers bitmap_bytes writable
         // bytes for the kernel lifetime; the allocator owns these usable physical ranges.
-        let bitmap = unsafe { core::slice::from_raw_parts_mut(bitmap_ptr.cast::<u64>().as_ptr(), words) };
+        let bitmap =
+            unsafe { core::slice::from_raw_parts_mut(bitmap_ptr.cast::<u64>().as_ptr(), words) };
         bitmap.fill(u64::MAX); // everything used until proven free
 
         // Place the ownership bitmap directly after the used/free bitmap.
         // SAFETY: same mapper guarantee as the primary bitmap above.
-        let allocated = unsafe {
-            core::slice::from_raw_parts_mut(allocated_ptr.cast::<u64>().as_ptr(), words)
-        };
+        let allocated =
+            unsafe { core::slice::from_raw_parts_mut(allocated_ptr.cast::<u64>().as_ptr(), words) };
         allocated.fill(0);
 
         let mut alloc = Self {
@@ -254,7 +270,11 @@ impl BitmapFrameAllocator {
 
 /// Reject malformed or overlapping usable ranges before changing allocator accounting.
 fn validate_usable_regions<R: FrameMemoryRegion>(regions: &[R]) -> Result<(), FrameError> {
-    for (index, region) in regions.iter().enumerate().filter(|(_, region)| region.is_usable()) {
+    for (index, region) in regions
+        .iter()
+        .enumerate()
+        .filter(|(_, region)| region.is_usable())
+    {
         if region.end() < region.start() {
             return Err(FrameError::InvalidMemoryMap);
         }
@@ -265,7 +285,10 @@ fn validate_usable_regions<R: FrameMemoryRegion>(regions: &[R]) -> Result<(), Fr
             continue;
         }
 
-        for previous in regions[..index].iter().filter(|candidate| candidate.is_usable()) {
+        for previous in regions[..index]
+            .iter()
+            .filter(|candidate| candidate.is_usable())
+        {
             if previous.end() < previous.start() {
                 return Err(FrameError::InvalidMemoryMap);
             }
@@ -333,7 +356,10 @@ pub fn self_test() -> Result<(), &'static str> {
     if a == b || b == c || a == c {
         return Err("allocator returned duplicate frames");
     }
-    if [a, b, c].iter().any(|f| f % FRAME_SIZE != 0 || *f < MIN_PHYS_ADDR) {
+    if [a, b, c]
+        .iter()
+        .any(|f| f % FRAME_SIZE != 0 || *f < MIN_PHYS_ADDR)
+    {
         return Err("allocator returned unaligned or low frame");
     }
     if stats().ok_or("stats")?.free_frames != before - 3 {
@@ -353,7 +379,6 @@ pub fn self_test() -> Result<(), &'static str> {
     Ok(())
 }
 
-
 #[cfg(test)]
 mod tests {
     use super::{
@@ -362,34 +387,70 @@ mod tests {
     };
 
     #[derive(Clone, Copy)]
-    struct Region { start: u64, end: u64, usable: bool }
+    struct Region {
+        start: u64,
+        end: u64,
+        usable: bool,
+    }
 
     impl FrameMemoryRegion for Region {
-        fn start(&self) -> u64 { self.start }
-        fn end(&self) -> u64 { self.end }
-        fn is_usable(&self) -> bool { self.usable }
+        fn start(&self) -> u64 {
+            self.start
+        }
+        fn end(&self) -> u64 {
+            self.end
+        }
+        fn is_usable(&self) -> bool {
+            self.usable
+        }
     }
 
     #[test]
     fn rejects_reversed_usable_memory_region() {
-        let regions = [Region { start: 0x20_0000, end: 0x10_0000, usable: true }];
-        assert_eq!(validate_usable_regions(&regions), Err(FrameError::InvalidMemoryMap));
+        let regions = [Region {
+            start: 0x20_0000,
+            end: 0x10_0000,
+            usable: true,
+        }];
+        assert_eq!(
+            validate_usable_regions(&regions),
+            Err(FrameError::InvalidMemoryMap)
+        );
     }
 
     #[test]
     fn rejects_overlapping_usable_memory_regions() {
         let regions = [
-            Region { start: 0x10_0000, end: 0x40_0000, usable: true },
-            Region { start: 0x30_0000, end: 0x50_0000, usable: true },
+            Region {
+                start: 0x10_0000,
+                end: 0x40_0000,
+                usable: true,
+            },
+            Region {
+                start: 0x30_0000,
+                end: 0x50_0000,
+                usable: true,
+            },
         ];
-        assert_eq!(validate_usable_regions(&regions), Err(FrameError::InvalidMemoryMap));
+        assert_eq!(
+            validate_usable_regions(&regions),
+            Err(FrameError::InvalidMemoryMap)
+        );
     }
 
     #[test]
     fn accepts_adjacent_usable_memory_regions() {
         let regions = [
-            Region { start: 0x10_0000, end: 0x20_0000, usable: true },
-            Region { start: 0x20_0000, end: 0x30_0000, usable: true },
+            Region {
+                start: 0x10_0000,
+                end: 0x20_0000,
+                usable: true,
+            },
+            Region {
+                start: 0x20_0000,
+                end: 0x30_0000,
+                usable: true,
+            },
         ];
         assert_eq!(validate_usable_regions(&regions), Ok(()));
     }
@@ -421,7 +482,10 @@ mod tests {
         assert!(reserved >= MIN_PHYS_ADDR);
         assert!(allocator.is_used(300));
         assert!(!allocator.is_allocated(300));
-        assert_eq!(allocator.deallocate(reserved), Err(FrameError::NotAllocated));
+        assert_eq!(
+            allocator.deallocate(reserved),
+            Err(FrameError::NotAllocated)
+        );
         assert!(allocator.is_used(300));
         assert_eq!(allocator.free_frames, 0);
     }
@@ -450,7 +514,9 @@ mod tests {
         assert!(allocator.is_allocated(300));
         assert_eq!(allocator.free_frames, 0);
 
-        allocator.deallocate(address).expect("owned frame should be freed");
+        allocator
+            .deallocate(address)
+            .expect("owned frame should be freed");
         assert!(!allocator.is_used(300));
         assert!(!allocator.is_allocated(300));
         assert_eq!(allocator.free_frames, 1);
@@ -462,8 +528,14 @@ mod tests {
         let mut allocator = allocator_with_free_frames(&[300]);
         let before = allocator.free_frames;
 
-        assert_eq!(allocator.deallocate(300 * FRAME_SIZE + 1), Err(FrameError::InvalidAddress));
-        assert_eq!(allocator.deallocate(100 * FRAME_SIZE), Err(FrameError::InvalidAddress));
+        assert_eq!(
+            allocator.deallocate(300 * FRAME_SIZE + 1),
+            Err(FrameError::InvalidAddress)
+        );
+        assert_eq!(
+            allocator.deallocate(100 * FRAME_SIZE),
+            Err(FrameError::InvalidAddress)
+        );
         assert_eq!(allocator.free_frames, before);
         assert!(!allocator.is_used(300));
     }

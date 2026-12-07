@@ -14,12 +14,12 @@ supported because its Rust primitives compile or because a separate firmware tes
 
 | Capability | x86_64 UEFI | AArch64 UEFI | RISC-V 64 |
 |---|---|---|---|
-| Firmware entry | Implemented through bootloader API | Experimental standalone UEFI smoke image | Planned (OpenSBI handoff not integrated) |
+| Firmware entry | Implemented through bootloader API | Experimental standalone UEFI smoke image | Experimental standalone OpenSBI S-mode smoke; production-kernel handoff not integrated |
 | Full FLX kernel entry | Implemented | Blocked on a target-neutral boot handoff and x86-only entry split | Not implemented; compile-check only |
-| Serial console | COM1 | PL011 in smoke image only | Planned (SBI console not wired) |
+| Serial console | COM1 | PL011 in smoke image only | SBI legacy console in standalone smoke only |
 | Exception/trap path | IDT | EL1 vectors in smoke image | `stvec` write primitive only; no dispatcher |
 | Interrupt controller | PIC/PIT legacy QEMU path | GICv3 boot-CPU timer PPI smoke path | PLIC and trap dispatch remain unimplemented |
-| Timer | PIT | Generic Timer smoke path | SBI TIME call primitive only |
+| Timer | PIT | Generic Timer smoke path | SBI TIME set_timer passes standalone QEMU smoke; no timer IRQ delivery |
 | VM backend | x86_64 paging | CPU register primitives only; no AArch64 page-table backend | Planned (Sv39 not implemented) |
 | Scheduler/context switch | Experimental policy scaffolding; no production preemptive scheduler | Not integrated | Not implemented |
 | SMP | Not implemented | Not implemented | Not implemented |
@@ -33,10 +33,15 @@ uses x86_64-only CPU tables, COM1, PIC/PIT, keyboard, and x86 paging. The indepe
 tools/aarch64-uefi-smoke image validates the UEFI firmware path, EL1 exception vectors,
 and Generic Timer/GICv3 delivery; it does **not** call the production kernel entry point.
 
-The next implementation must:
-1. Define an architecture-neutral boot handoff containing memory map, framebuffer/console,
-   firmware tables, and physical-memory mapping capabilities.
-2. Keep the current bootloader API entry behind cfg(target_arch = "x86_64").
+The AArch64 target check currently fails with about 50 errors: the production `main.rs`, the
+bootloader API entry, and several drivers still reference x86-only code. This is an integration
+blocker, not a missing-phone-driver list. The FDT parser and compatible-property lookup are
+host-tested only; neither runs through the production kernel entry. The next implementation must:
+1. Keep the current bootloader API entry and x86 initialization path behind
+   `cfg(target_arch = "x86_64")`, then give AArch64 its own entry path.
+2. Define an architecture-neutral boot handoff containing memory map, framebuffer/console,
+   firmware tables/device tree, and physical-memory mapping capabilities. The FDT lookup API
+   returns raw property bytes; platform code must still interpret address/size cells.
 3. Add a real AArch64 UEFI loader/entry that constructs the same handoff from UEFI memory
    descriptors and exits boot services safely.
 4. Split common initialization from architecture-specific CPU tables, console, interrupt,
@@ -48,10 +53,12 @@ Until those gates pass, AArch64 full-kernel boot remains experimental.
 
 ### RISC-V 64
 
-Do not add fake/no-op CPU primitives just to make the target compile. The current milestone is **RISC-V compile-check only**; there is **no RISC-V full-kernel boot**.
+Do not add fake/no-op CPU primitives just to make the target compile. The current milestone is an **isolated RISC-V smoke test only**; there is **no RISC-V full-kernel boot**.
 The isolated `flx-riscv64-smoke` crate cross-checks real supervisor-mode CSR operations,
-direct-mode `stvec` setup, the SBI v0.2+ `ecall` register convention, and the SBI TIME
-`set_timer` call. These primitives are not wired into the production kernel entry or the
+direct-mode `stvec` setup, and the SBI v0.2+ `ecall` register convention. Its standalone
+`flx-riscv64-qemu-smoke` ELF now boots through OpenSBI on QEMU `virt`, reports an S-mode entry,
+probes SBI TIME, and programs a one-shot timer. These checks do not install a trap dispatcher or
+validate timer interrupt delivery, and they are not wired into the production kernel entry or the
 shared `CpuArchitecture` backend.
 
 Bring-up contract for the next milestone:
@@ -63,12 +70,13 @@ Bring-up contract for the next milestone:
 5. Add a real Sv39 page-table backend and an architecture-neutral boot handoff before building
    the production kernel for this target.
 
-Run `rustup target add riscv64gc-unknown-none-elf` followed by
-`cargo check --package flx-riscv64-smoke --target riscv64gc-unknown-none-elf`. The target is
-installed only by the dedicated CI job, not by the default toolchain profile.
+Run `rustup target add riscv64gc-unknown-none-elf`, then
+`cargo check --package flx-riscv64-smoke --lib --target riscv64gc-unknown-none-elf` and
+`bash tools/ci/check_riscv64_qemu.sh 20`. The target is installed only by the dedicated CI job,
+not by the default toolchain profile.
 
-The current cross-check does not boot QEMU, install a trap dispatcher, configure PLIC, or
-enable Sv39. Do not label the target experimental-boot-ready until those runtime checks pass.
+The standalone smoke does not boot the full kernel, install a trap dispatcher, configure PLIC,
+or enable Sv39. Do not label the target experimental-boot-ready until those runtime checks pass.
 
 ## Issue mapping
 
@@ -76,7 +84,7 @@ enable Sv39. Do not label the target experimental-boot-ready until those runtime
   establish full-kernel AArch64 boot support; that remains blocked by the handoff and entry split.
 - **#29**: closed for the isolated Generic Timer/GICv3 smoke path. Integration with the
   production kernel interrupt dispatcher remains a separate future milestone.
-- **#30**: RISC-V has an isolated compile-only S-mode/SBI primitive milestone; no RISC-V full-kernel boot. PLIC, trap dispatch, Sv39, and QEMU boot proof remain open.
+- **#30**: RISC-V has isolated S-mode/SBI primitives and a standalone OpenSBI QEMU runtime smoke; no RISC-V full-kernel boot. PLIC, trap dispatch, Sv39, and kernel boot proof remain open.
 - **#31**: benchmark methodology is specified in docs/performance/benchmark-protocol.md;
   measured kernel baselines are still required before closing the issue.
 - **#39**: the hybrid monolithic architecture and subsystem boundaries are documented in

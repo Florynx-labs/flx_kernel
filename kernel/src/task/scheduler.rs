@@ -59,7 +59,11 @@ impl Scheduler {
         if self.quantum == 0 {
             return Err(SchedulerError::InvalidQuantum);
         }
-        let slot = self.tasks.iter().position(Option::is_none).ok_or(SchedulerError::Full)?;
+        let slot = self
+            .tasks
+            .iter()
+            .position(Option::is_none)
+            .ok_or(SchedulerError::Full)?;
         let id = TaskId(self.next_id.ok_or(SchedulerError::IdExhausted)?);
         // Never recycle IDs: a stale TaskId must not start referring to a different task after
         // the integer space wraps, even if the original task was already reaped.
@@ -74,11 +78,16 @@ impl Scheduler {
     }
 
     pub fn current(&self) -> Option<TaskId> {
-        self.current.and_then(|index| self.tasks[index].map(|task| task.id))
+        self.current
+            .and_then(|index| self.tasks[index].map(|task| task.id))
     }
 
     pub fn task(&self, id: TaskId) -> Option<Task> {
-        self.tasks.iter().flatten().find(|task| task.id == id).copied()
+        self.tasks
+            .iter()
+            .flatten()
+            .find(|task| task.id == id)
+            .copied()
     }
 
     /// Selects the next runnable task, starting after the previously running slot.
@@ -117,7 +126,11 @@ impl Scheduler {
             } else {
                 0
             };
-            let candidates = if after_start == 0 { self.runnable } else { after_start };
+            let candidates = if after_start == 0 {
+                self.runnable
+            } else {
+                after_start
+            };
             if candidates == 0 {
                 return None;
             }
@@ -163,7 +176,9 @@ impl Scheduler {
     /// Blocks the running task and immediately dispatches the next runnable task.
     pub fn block_current(&mut self) -> Result<Option<TaskId>, SchedulerError> {
         let index = self.current.ok_or(SchedulerError::NoCurrentTask)?;
-        let task = self.tasks[index].as_mut().ok_or(SchedulerError::NoCurrentTask)?;
+        let task = self.tasks[index]
+            .as_mut()
+            .ok_or(SchedulerError::NoCurrentTask)?;
         task.state = TaskState::Blocked;
         task.quantum_remaining = self.quantum;
         self.runnable &= !(1u64 << index);
@@ -171,9 +186,14 @@ impl Scheduler {
     }
 
     pub fn wake(&mut self, id: TaskId) -> Result<(), SchedulerError> {
-        let index = self.tasks.iter().position(|entry| entry.map(|task| task.id) == Some(id))
+        let index = self
+            .tasks
+            .iter()
+            .position(|entry| entry.map(|task| task.id) == Some(id))
             .ok_or(SchedulerError::UnknownTask)?;
-        let task = self.tasks[index].as_mut().ok_or(SchedulerError::UnknownTask)?;
+        let task = self.tasks[index]
+            .as_mut()
+            .ok_or(SchedulerError::UnknownTask)?;
         if task.state == TaskState::Blocked {
             task.state = TaskState::Runnable;
             task.quantum_remaining = self.quantum;
@@ -186,7 +206,9 @@ impl Scheduler {
     /// The exited task remains allocated until `reap` releases its slot.
     pub fn exit_current(&mut self) -> Result<Option<TaskId>, SchedulerError> {
         let index = self.current.ok_or(SchedulerError::NoCurrentTask)?;
-        let task = self.tasks[index].as_mut().ok_or(SchedulerError::NoCurrentTask)?;
+        let task = self.tasks[index]
+            .as_mut()
+            .ok_or(SchedulerError::NoCurrentTask)?;
         task.state = TaskState::Exited;
         task.quantum_remaining = 0;
         self.runnable &= !(1u64 << index);
@@ -198,9 +220,15 @@ impl Scheduler {
     }
 
     pub fn reap(&mut self, id: TaskId) -> Result<(), SchedulerError> {
-        let index = self.tasks.iter().position(|entry| {
-            entry.map(|task| task.id == id && task.state == TaskState::Exited).unwrap_or(false)
-        }).ok_or(SchedulerError::UnknownTask)?;
+        let index = self
+            .tasks
+            .iter()
+            .position(|entry| {
+                entry
+                    .map(|task| task.id == id && task.state == TaskState::Exited)
+                    .unwrap_or(false)
+            })
+            .ok_or(SchedulerError::UnknownTask)?;
         self.tasks[index] = None;
         self.runnable &= !(1u64 << index);
         Ok(())
@@ -291,14 +319,19 @@ mod tests {
         let mut invalid = Scheduler::new(0);
         assert_eq!(invalid.add_task(), Err(SchedulerError::InvalidQuantum));
         let mut scheduler = Scheduler::new(1);
-        for _ in 0..MAX_TASKS { scheduler.add_task().unwrap(); }
+        for _ in 0..MAX_TASKS {
+            scheduler.add_task().unwrap();
+        }
         assert_eq!(scheduler.add_task(), Err(SchedulerError::Full));
     }
 
     #[test]
     fn wake_unknown_task_fails() {
         let mut scheduler = Scheduler::default();
-        assert_eq!(scheduler.wake(TaskId(999)), Err(SchedulerError::UnknownTask));
+        assert_eq!(
+            scheduler.wake(TaskId(999)),
+            Err(SchedulerError::UnknownTask)
+        );
     }
 
     #[test]
@@ -317,7 +350,10 @@ mod tests {
         let first = scheduler.add_task().unwrap();
         let second = scheduler.add_task().unwrap();
 
-        assert_eq!(scheduler.yield_current(), Err(SchedulerError::NoCurrentTask));
+        assert_eq!(
+            scheduler.yield_current(),
+            Err(SchedulerError::NoCurrentTask)
+        );
         assert_eq!(scheduler.schedule_next(), Some(first));
         assert_eq!(scheduler.yield_current(), Ok(Some(second)));
         assert_eq!(scheduler.task(first).unwrap().state, TaskState::Runnable);

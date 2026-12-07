@@ -4,13 +4,15 @@
 //! it never replaces CR3 or assumes that a fresh address space is safe to install.
 //! Physical page-table frames are accessed through the bootloader's physical-memory map.
 
-use crate::mm::frame::{self, FRAME_SIZE};
 use crate::arch;
+use crate::mm::frame::{self, FRAME_SIZE};
 
 const ENTRY_COUNT: usize = 512;
 const PRESENT: u64 = 1 << 0;
 const WRITABLE: u64 = 1 << 1;
 const USER: u64 = 1 << 2;
+const WRITE_THROUGH: u64 = 1 << 3;
+const CACHE_DISABLE: u64 = 1 << 4;
 const HUGE_PAGE: u64 = 1 << 7;
 const NO_EXECUTE: u64 = 1 << 63;
 const ADDRESS_MASK: u64 = 0x000f_ffff_ffff_f000;
@@ -25,10 +27,26 @@ pub struct PageFlags {
 }
 
 impl PageFlags {
-    pub const KERNEL_DATA: Self = Self { writable: true, user: false, no_execute: true };
-    pub const KERNEL_CODE: Self = Self { writable: false, user: false, no_execute: false };
-    pub const USER_DATA: Self = Self { writable: true, user: true, no_execute: true };
-    pub const USER_CODE: Self = Self { writable: false, user: true, no_execute: false };
+    pub const KERNEL_DATA: Self = Self {
+        writable: true,
+        user: false,
+        no_execute: true,
+    };
+    pub const KERNEL_CODE: Self = Self {
+        writable: false,
+        user: false,
+        no_execute: false,
+    };
+    pub const USER_DATA: Self = Self {
+        writable: true,
+        user: true,
+        no_execute: true,
+    };
+    pub const USER_CODE: Self = Self {
+        writable: false,
+        user: true,
+        no_execute: false,
+    };
 
     fn bits(self) -> u64 {
         PRESENT
@@ -68,7 +86,10 @@ impl ActivePageTable {
     /// phys_offset must be a valid writable mapping for all physical addresses used
     /// by the active page tables and physical frame allocator.
     pub unsafe fn current(phys_offset: u64) -> Self {
-        Self { root_phys: arch::current_address_space_root() & CR3_ADDRESS_MASK, phys_offset }
+        Self {
+            root_phys: arch::current_address_space_root() & CR3_ADDRESS_MASK,
+            phys_offset,
+        }
     }
 
     /// Returns the physical address backing a virtual address, including the page offset.
@@ -81,26 +102,40 @@ impl ActivePageTable {
         let idx = indices(virtual_addr);
         let pml4 = unsafe { self.table(self.root_phys)? };
         let e4 = unsafe { read_volatile(&(*pml4)[idx[0]]) };
-        if e4 & PRESENT == 0 { return Ok(None); }
+        if e4 & PRESENT == 0 {
+            return Ok(None);
+        }
 
         let pdpt = unsafe { self.table(e4 & ADDRESS_MASK)? };
         let e3 = unsafe { read_volatile(&(*pdpt)[idx[1]]) };
-        if e3 & PRESENT == 0 { return Ok(None); }
+        if e3 & PRESENT == 0 {
+            return Ok(None);
+        }
         if e3 & HUGE_PAGE != 0 {
-            return Ok(Some((e3 & 0x000f_ffff_c000_0000) | (virtual_addr & 0x3fff_ffff)));
+            return Ok(Some(
+                (e3 & 0x000f_ffff_c000_0000) | (virtual_addr & 0x3fff_ffff),
+            ));
         }
 
         let pd = unsafe { self.table(e3 & ADDRESS_MASK)? };
         let e2 = unsafe { read_volatile(&(*pd)[idx[2]]) };
-        if e2 & PRESENT == 0 { return Ok(None); }
+        if e2 & PRESENT == 0 {
+            return Ok(None);
+        }
         if e2 & HUGE_PAGE != 0 {
-            return Ok(Some((e2 & 0x000f_ffff_ffe0_0000) | (virtual_addr & 0x1f_ffff)));
+            return Ok(Some(
+                (e2 & 0x000f_ffff_ffe0_0000) | (virtual_addr & 0x1f_ffff),
+            ));
         }
 
         let pt = unsafe { self.table(e2 & ADDRESS_MASK)? };
         let e1 = unsafe { read_volatile(&(*pt)[idx[3]]) };
-        if e1 & PRESENT == 0 { return Ok(None); }
-        Ok(Some((e1 & ADDRESS_MASK) | (virtual_addr & (FRAME_SIZE - 1))))
+        if e1 & PRESENT == 0 {
+            return Ok(None);
+        }
+        Ok(Some(
+            (e1 & ADDRESS_MASK) | (virtual_addr & (FRAME_SIZE - 1)),
+        ))
     }
 
     /// Maps one aligned 4 KiB virtual page to an aligned physical frame.
@@ -110,6 +145,30 @@ impl ActivePageTable {
         virtual_addr: u64,
         physical_addr: u64,
         flags: PageFlags,
+    ) -> Result<(), PagingError> {
+        self.map_4k_with_leaf_flags(virtual_addr, physical_addr, flags, 0)
+    }
+
+    /// Maps a device register page with cache-disable/write-through attributes.
+    pub fn map_4k_device(
+        &mut self,
+        virtual_addr: u64,
+        physical_addr: u64,
+    ) -> Result<(), PagingError> {
+        self.map_4k_with_leaf_flags(
+            virtual_addr,
+            physical_addr,
+            PageFlags::KERNEL_DATA,
+            WRITE_THROUGH | CACHE_DISABLE,
+        )
+    }
+
+    fn map_4k_with_leaf_flags(
+        &mut self,
+        virtual_addr: u64,
+        physical_addr: u64,
+        flags: PageFlags,
+        extra_leaf_flags: u64,
     ) -> Result<(), PagingError> {
         if virtual_addr % FRAME_SIZE != 0 || physical_addr % FRAME_SIZE != 0 {
             return Err(PagingError::UnalignedAddress);
@@ -177,7 +236,13 @@ impl ActivePageTable {
                 };
                 unsafe {
                     core::ptr::write_bytes(next_ptr, 0, FRAME_SIZE as usize);
-                    write_volatile(entry, (next & ADDRESS_MASK) | PRESENT | WRITABLE | if flags.user { USER } else { 0 });
+                    write_volatile(
+                        entry,
+                        (next & ADDRESS_MASK)
+                            | PRESENT
+                            | WRITABLE
+                            | if flags.user { USER } else { 0 },
+                    );
                 }
                 created_tables[created_count] = (table_phys, idx[level], next);
                 created_count += 1;
@@ -201,7 +266,9 @@ impl ActivePageTable {
                 if updated != current {
                     modified_entries[modified_count] = (table_phys, idx[level], current);
                     modified_count += 1;
-                    unsafe { write_volatile(entry, updated); }
+                    unsafe {
+                        write_volatile(entry, updated);
+                    }
                 }
                 table_phys = current & ADDRESS_MASK;
             }
@@ -231,7 +298,9 @@ impl ActivePageTable {
             );
             return Err(PagingError::AlreadyMapped);
         }
-        unsafe { write_volatile(leaf, (physical_addr & ADDRESS_MASK) | flags.bits()); }
+        unsafe {
+            write_volatile(leaf, (physical_addr & ADDRESS_MASK) | flags.bits() | extra_leaf_flags);
+        }
         flush_tlb_page(virtual_addr);
         Ok(())
     }
@@ -247,12 +316,16 @@ impl ActivePageTable {
     ) {
         for &(table_phys, index, original_entry) in modified[..modified_count].iter().rev() {
             if let Ok(table) = unsafe { self.table(table_phys) } {
-                unsafe { write_volatile(&mut (*table)[index], original_entry); }
+                unsafe {
+                    write_volatile(&mut (*table)[index], original_entry);
+                }
             }
         }
         for &(parent_phys, index, child_phys) in created[..created_count].iter().rev() {
             if let Ok(parent) = unsafe { self.table(parent_phys) } {
-                unsafe { write_volatile(&mut (*parent)[index], 0); }
+                unsafe {
+                    write_volatile(&mut (*parent)[index], 0);
+                }
                 let _ = frame::free_frame(child_phys);
             }
         }
@@ -338,7 +411,9 @@ impl ActivePageTable {
         for level in 0..3 {
             let table = unsafe { self.table(table_phys)? };
             let entry = unsafe { read_volatile(&(*table)[idx[level]]) };
-            if entry & PRESENT == 0 { return Err(PagingError::NotMapped); }
+            if entry & PRESENT == 0 {
+                return Err(PagingError::NotMapped);
+            }
             if (level == 1 || level == 2) && entry & HUGE_PAGE != 0 {
                 return Err(PagingError::HugePageConflict);
             }
@@ -348,8 +423,12 @@ impl ActivePageTable {
         let pt = unsafe { self.table(table_phys)? };
         let leaf = unsafe { &mut (*pt)[idx[3]] };
         let old = unsafe { read_volatile(leaf) };
-        if old & PRESENT == 0 { return Err(PagingError::NotMapped); }
-        unsafe { write_volatile(leaf, 0); }
+        if old & PRESENT == 0 {
+            return Err(PagingError::NotMapped);
+        }
+        unsafe {
+            write_volatile(leaf, 0);
+        }
         flush_tlb_page(virtual_addr);
         Ok(old & ADDRESS_MASK)
     }
@@ -362,7 +441,10 @@ impl ActivePageTable {
     }
 
     fn phys_ptr(&self, physical_addr: u64) -> Result<*mut u8, PagingError> {
-        let virtual_addr = self.phys_offset.checked_add(physical_addr).ok_or(PagingError::AddressOverflow)?;
+        let virtual_addr = self
+            .phys_offset
+            .checked_add(physical_addr)
+            .ok_or(PagingError::AddressOverflow)?;
         if !is_canonical(virtual_addr) {
             return Err(PagingError::NonCanonicalAddress);
         }
@@ -406,7 +488,9 @@ impl AddressSpace {
             }
         };
         // SAFETY: root_phys is a newly allocated frame mapped by phys_offset.
-        unsafe { core::ptr::write_bytes(root_ptr.cast::<u8>(), 0, FRAME_SIZE as usize); }
+        unsafe {
+            core::ptr::write_bytes(root_ptr.cast::<u8>(), 0, FRAME_SIZE as usize);
+        }
 
         let source = match unsafe { active.table(active.root_phys) } {
             Ok(table) => table,
@@ -434,7 +518,9 @@ impl AddressSpace {
             }
             let entry = unsafe { read_volatile(&(*source)[index]) };
             if entry & PRESENT != 0 {
-                unsafe { write_volatile(&mut (*root_ptr)[index], entry & !USER); }
+                unsafe {
+                    write_volatile(&mut (*root_ptr)[index], entry & !USER);
+                }
                 reserved_user_slots[index / 64] |= 1u64 << (index % 64);
             }
         }
@@ -449,7 +535,10 @@ impl AddressSpace {
                 return Err(PagingError::AddressOverflow);
             }
         };
-        let candidate = ActivePageTable { root_phys, phys_offset };
+        let candidate = ActivePageTable {
+            root_phys,
+            phys_offset,
+        };
         match candidate.translate(probe_virtual) {
             Ok(Some(mapped)) if mapped == root_phys => {}
             Ok(Some(_)) => {
@@ -489,7 +578,9 @@ impl AddressSpace {
 
         // SAFETY: called while the boot/kernel address space is active and phys_offset is valid.
         let active = unsafe { ActivePageTable::current(self.phys_offset) };
-        let physical = active.translate(virtual_addr)?.ok_or(PagingError::NotMapped)?;
+        let physical = active
+            .translate(virtual_addr)?
+            .ok_or(PagingError::NotMapped)?;
         let mut target = ActivePageTable {
             root_phys: self.root_phys,
             phys_offset: self.phys_offset,
@@ -549,7 +640,10 @@ impl AddressSpace {
         }
 
         // SAFETY: phys_offset is validated by AddressSpace::new and remains valid.
-        let mut table = ActivePageTable { root_phys: self.root_phys, phys_offset: self.phys_offset };
+        let mut table = ActivePageTable {
+            root_phys: self.root_phys,
+            phys_offset: self.phys_offset,
+        };
         if table.translate(virtual_addr)?.is_some() {
             return Err(PagingError::AlreadyMapped);
         }
@@ -563,7 +657,9 @@ impl AddressSpace {
             }
         };
         // SAFETY: physical is a newly allocated, exclusively owned frame.
-        unsafe { core::ptr::write_bytes(physical_ptr, 0, FRAME_SIZE as usize); }
+        unsafe {
+            core::ptr::write_bytes(physical_ptr, 0, FRAME_SIZE as usize);
+        }
 
         if let Err(error) = table.map_4k(virtual_addr, physical, flags) {
             let _ = frame::free_frame(physical);
@@ -584,7 +680,10 @@ impl AddressSpace {
             return Err(PagingError::NotMapped);
         };
 
-        let mut table = ActivePageTable { root_phys: self.root_phys, phys_offset: self.phys_offset };
+        let mut table = ActivePageTable {
+            root_phys: self.root_phys,
+            phys_offset: self.phys_offset,
+        };
         let physical = table.unmap_4k(virtual_addr)?;
         frame::free_frame(physical).map_err(|_| PagingError::InvalidPageTable)?;
         self.mapped_count -= 1;
@@ -595,26 +694,41 @@ impl AddressSpace {
 
     /// Copies bytes into already-mapped user pages through the physical-memory mapping.
     /// This deliberately bypasses user page write permissions only from kernel context.
-    pub fn write_user_bytes(&mut self, virtual_addr: u64, source: &[u8]) -> Result<(), PagingError> {
-        if source.is_empty() { return Ok(()); }
-        let end = virtual_addr.checked_add(source.len() as u64).ok_or(PagingError::AddressOverflow)?;
+    pub fn write_user_bytes(
+        &mut self,
+        virtual_addr: u64,
+        source: &[u8],
+    ) -> Result<(), PagingError> {
+        if source.is_empty() {
+            return Ok(());
+        }
+        let end = virtual_addr
+            .checked_add(source.len() as u64)
+            .ok_or(PagingError::AddressOverflow)?;
         if virtual_addr < USER_MIN_ADDRESS || end > USER_ADDRESS_LIMIT || end <= virtual_addr {
             return Err(PagingError::NonCanonicalAddress);
         }
         // Validate the entire destination before copying so a gap or reserved page cannot
         // leave a partially modified user image behind.
         self.validate_user_range(virtual_addr, source.len())?;
-        let table = ActivePageTable { root_phys: self.root_phys, phys_offset: self.phys_offset };
+        let table = ActivePageTable {
+            root_phys: self.root_phys,
+            phys_offset: self.phys_offset,
+        };
         let mut copied = 0usize;
         while copied < source.len() {
-            let current = virtual_addr.checked_add(copied as u64).ok_or(PagingError::AddressOverflow)?;
+            let current = virtual_addr
+                .checked_add(copied as u64)
+                .ok_or(PagingError::AddressOverflow)?;
             let physical = table.translate(current)?.ok_or(PagingError::NotMapped)?;
             let physical_page_remaining = (FRAME_SIZE - (physical & (FRAME_SIZE - 1))) as usize;
             let count = core::cmp::min(physical_page_remaining, source.len() - copied);
             let destination = table.phys_ptr(physical)?;
             // SAFETY: destination is a mapped physical frame owned by this address space;
             // source and destination are valid for count bytes and may not overlap.
-            unsafe { core::ptr::copy_nonoverlapping(source.as_ptr().add(copied), destination, count); }
+            unsafe {
+                core::ptr::copy_nonoverlapping(source.as_ptr().add(copied), destination, count);
+            }
             copied += count;
         }
         Ok(())
@@ -630,7 +744,9 @@ impl AddressSpace {
             return Ok(());
         }
         let length_u64 = u64::try_from(length).map_err(|_| PagingError::AddressOverflow)?;
-        let end = virtual_addr.checked_add(length_u64).ok_or(PagingError::AddressOverflow)?;
+        let end = virtual_addr
+            .checked_add(length_u64)
+            .ok_or(PagingError::AddressOverflow)?;
         if virtual_addr < USER_MIN_ADDRESS || end > USER_ADDRESS_LIMIT || end <= virtual_addr {
             return Err(PagingError::NonCanonicalAddress);
         }
@@ -646,7 +762,9 @@ impl AddressSpace {
             if page == last_page {
                 break;
             }
-            page = page.checked_add(FRAME_SIZE).ok_or(PagingError::AddressOverflow)?;
+            page = page
+                .checked_add(FRAME_SIZE)
+                .ok_or(PagingError::AddressOverflow)?;
         }
         Ok(())
     }
@@ -664,7 +782,10 @@ impl AddressSpace {
             return Ok(());
         }
         self.validate_user_range(virtual_addr, destination.len())?;
-        let table = ActivePageTable { root_phys: self.root_phys, phys_offset: self.phys_offset };
+        let table = ActivePageTable {
+            root_phys: self.root_phys,
+            phys_offset: self.phys_offset,
+        };
         let mut copied = 0usize;
         while copied < destination.len() {
             let current = virtual_addr
@@ -692,7 +813,9 @@ impl AddressSpace {
     /// and must not switch away while holding locks whose data could be unmapped in this space.
     pub unsafe fn activate(&self) {
         // SAFETY: the root frame is page-aligned and populated by AddressSpace::new.
-        unsafe { arch::activate_address_space(self.root_phys); }
+        unsafe {
+            arch::activate_address_space(self.root_phys);
+        }
     }
 
     /// Destroys this address space and frees its user data frames and private page-table frames.
@@ -702,7 +825,9 @@ impl AddressSpace {
     /// be in use. Kernel upper-half tables are shared and are never traversed or freed.
     pub unsafe fn destroy(self) -> Result<(), PagingError> {
         // SAFETY: the caller guarantees this root is inactive and no user mapping is in use.
-        unsafe { free_user_subtree(self.root_phys, self.phys_offset)?; }
+        unsafe {
+            free_user_subtree(self.root_phys, self.phys_offset)?;
+        }
         frame::free_frame(self.root_phys).map_err(|_| PagingError::InvalidPageTable)?;
         Ok(())
     }
@@ -733,7 +858,9 @@ fn validate_user_page_in_space(
 /// Recursively releases a private user-half page-table subtree (including its mapped data pages).
 unsafe fn free_user_subtree(table_phys: u64, phys_offset: u64) -> Result<(), PagingError> {
     // SAFETY: callers pass page-table frames allocated for this address space.
-    let table_ptr = phys_offset.checked_add(table_phys).ok_or(PagingError::AddressOverflow)? as *mut [u64; ENTRY_COUNT];
+    let table_ptr = phys_offset
+        .checked_add(table_phys)
+        .ok_or(PagingError::AddressOverflow)? as *mut [u64; ENTRY_COUNT];
     let phys_map_index = indices(phys_offset)[0];
     for index in 0..(ENTRY_COUNT / 2) {
         // These lower-half slots are inherited supervisor mappings, not owned user trees.
@@ -751,8 +878,12 @@ unsafe fn free_user_subtree(table_phys: u64, phys_offset: u64) -> Result<(), Pag
         let child_phys = entry & ADDRESS_MASK;
         // At the leaf level the entry references user data, not another page table.
         // This helper is called for the PML4 root; infer level through the recursive helper.
-        unsafe { free_user_table_level(child_phys, phys_offset, 3)?; }
-        unsafe { write_volatile(&mut (*table_ptr)[index], 0); }
+        unsafe {
+            free_user_table_level(child_phys, phys_offset, 3)?;
+        }
+        unsafe {
+            write_volatile(&mut (*table_ptr)[index], 0);
+        }
     }
     Ok(())
 }
@@ -762,7 +893,9 @@ unsafe fn free_user_table_level(
     phys_offset: u64,
     level: usize,
 ) -> Result<(), PagingError> {
-    let virtual_addr = phys_offset.checked_add(table_phys).ok_or(PagingError::AddressOverflow)?;
+    let virtual_addr = phys_offset
+        .checked_add(table_phys)
+        .ok_or(PagingError::AddressOverflow)?;
     if !is_canonical(virtual_addr) {
         return Err(PagingError::NonCanonicalAddress);
     }
@@ -779,10 +912,14 @@ unsafe fn free_user_table_level(
         if level == 1 {
             frame::free_frame(child_phys).map_err(|_| PagingError::InvalidPageTable)?;
         } else {
-            unsafe { free_user_table_level(child_phys, phys_offset, level - 1)?; }
+            unsafe {
+                free_user_table_level(child_phys, phys_offset, level - 1)?;
+            }
             frame::free_frame(child_phys).map_err(|_| PagingError::InvalidPageTable)?;
         }
-        unsafe { write_volatile(&mut (*table_ptr)[index], 0); }
+        unsafe {
+            write_volatile(&mut (*table_ptr)[index], 0);
+        }
     }
     Ok(())
 }
@@ -816,7 +953,11 @@ fn indices(address: u64) -> [usize; 4] {
 fn is_canonical(address: u64) -> bool {
     let upper = address >> 48;
     let sign = (address >> 47) & 1;
-    if sign == 0 { upper == 0 } else { upper == 0xffff }
+    if sign == 0 {
+        upper == 0
+    } else {
+        upper == 0xffff
+    }
 }
 
 #[inline]
@@ -832,7 +973,9 @@ unsafe fn write_volatile<T>(ptr: *mut T, value: T) {
 #[inline]
 fn flush_tlb_page(address: u64) {
     // SAFETY: The active x86_64 page-table mutation path owns this address and flushes locally.
-    unsafe { arch::invalidate_tlb_page(address); }
+    unsafe {
+        arch::invalidate_tlb_page(address);
+    }
 }
 
 #[cfg(test)]
@@ -854,16 +997,28 @@ mod tests {
 
         struct Region;
         impl FrameMemoryRegion for Region {
-            fn start(&self) -> u64 { BASE }
-            fn end(&self) -> u64 { BASE + BACKING_BYTES as u64 }
-            fn is_usable(&self) -> bool { true }
+            fn start(&self) -> u64 {
+                BASE
+            }
+            fn end(&self) -> u64 {
+                BASE + BACKING_BYTES as u64
+            }
+            fn is_usable(&self) -> bool {
+                true
+            }
         }
 
-        struct Mapper { base: u64, length: usize, pointer: NonNull<u8> }
+        struct Mapper {
+            base: u64,
+            length: usize,
+            pointer: NonNull<u8>,
+        }
         unsafe impl PhysicalMemoryMapper for Mapper {
             unsafe fn map_physical(&self, address: u64, size: usize) -> Option<NonNull<u8>> {
                 let offset = usize::try_from(address.checked_sub(self.base)?).ok()?;
-                if offset.checked_add(size)? > self.length { return None; }
+                if offset.checked_add(size)? > self.length {
+                    return None;
+                }
                 // SAFETY: the checked range lies within this test's leaked backing buffer.
                 NonNull::new(unsafe { self.pointer.as_ptr().add(offset) })
             }
@@ -876,14 +1031,21 @@ mod tests {
         // SAFETY: the backing is intentionally leaked for the 'static mappings held by tests.
         let backing = unsafe { &mut *pointer };
         let backing_pointer = NonNull::new(backing.0.as_mut_ptr()).unwrap();
-        let mapper = Mapper { base: BASE, length: BACKING_BYTES, pointer: backing_pointer };
+        let mapper = Mapper {
+            base: BASE,
+            length: BACKING_BYTES,
+            pointer: backing_pointer,
+        };
         // SAFETY: mapper and memory region cover the same dedicated test buffer.
         unsafe { frame::init(&[Region], &mapper) }.unwrap();
 
         let root_phys = frame::alloc_frame().unwrap();
         let pdpt_phys = frame::alloc_frame().unwrap();
         let phys_offset = backing_pointer.as_ptr() as u64 - BASE;
-        let mut page_table = ActivePageTable { root_phys, phys_offset };
+        let mut page_table = ActivePageTable {
+            root_phys,
+            phys_offset,
+        };
         let root = unsafe { page_table.table(root_phys).unwrap() };
         let pdpt = unsafe { page_table.table(pdpt_phys).unwrap() };
         let original_parent = pdpt_phys | PRESENT | WRITABLE | NO_EXECUTE;
@@ -911,7 +1073,11 @@ mod tests {
     #[test]
     fn parent_permissions_allow_requested_leaf_access() {
         let restrictive = NO_EXECUTE;
-        let flags = PageFlags { writable: true, user: true, no_execute: false };
+        let flags = PageFlags {
+            writable: true,
+            user: true,
+            no_execute: false,
+        };
         let updated = merge_parent_flags(restrictive, flags);
         assert_ne!(updated & WRITABLE, 0);
         assert_ne!(updated & USER, 0);
@@ -929,9 +1095,18 @@ mod tests {
     fn validates_user_page_address_range_and_alignment() {
         use super::{validate_user_page_address, PagingError};
         assert_eq!(validate_user_page_address(0x4000_0000), Ok(()));
-        assert_eq!(validate_user_page_address(0x4000_0001), Err(PagingError::UnalignedAddress));
-        assert_eq!(validate_user_page_address(0x1000), Err(PagingError::NonCanonicalAddress));
-        assert_eq!(validate_user_page_address(0x0000_8000_0000_0000), Err(PagingError::NonCanonicalAddress));
+        assert_eq!(
+            validate_user_page_address(0x4000_0001),
+            Err(PagingError::UnalignedAddress)
+        );
+        assert_eq!(
+            validate_user_page_address(0x1000),
+            Err(PagingError::NonCanonicalAddress)
+        );
+        assert_eq!(
+            validate_user_page_address(0x0000_8000_0000_0000),
+            Err(PagingError::NonCanonicalAddress)
+        );
     }
 
     #[test]
@@ -942,10 +1117,19 @@ mod tests {
             reserved[index / 64] |= 1u64 << (index % 64);
         }
 
-        assert_eq!(validate_user_page_in_space(0x0000_0100_0000_0000, &reserved), Err(PagingError::ReservedUserAddress));
-        assert_eq!(validate_user_page_in_space(0x0000_0280_0000_0000, &reserved), Err(PagingError::ReservedUserAddress));
+        assert_eq!(
+            validate_user_page_in_space(0x0000_0100_0000_0000, &reserved),
+            Err(PagingError::ReservedUserAddress)
+        );
+        assert_eq!(
+            validate_user_page_in_space(0x0000_0280_0000_0000, &reserved),
+            Err(PagingError::ReservedUserAddress)
+        );
         assert_eq!(validate_user_page_in_space(0x4000_0000, &reserved), Ok(()));
-        assert_eq!(validate_user_page_in_space(0x0000_7fff_ffff_f000, &reserved), Ok(()));
+        assert_eq!(
+            validate_user_page_in_space(0x0000_7fff_ffff_f000, &reserved),
+            Ok(())
+        );
     }
 
     #[test]
@@ -965,8 +1149,14 @@ mod tests {
         };
 
         assert_eq!(space.validate_user_range(0x400ff0, 32), Ok(()));
-        assert_eq!(space.validate_user_range(0x400ff0, 0x2020), Err(PagingError::NotMapped));
-        assert_eq!(space.validate_user_range(0x10000000000, 1), Err(PagingError::ReservedUserAddress));
+        assert_eq!(
+            space.validate_user_range(0x400ff0, 0x2020),
+            Err(PagingError::NotMapped)
+        );
+        assert_eq!(
+            space.validate_user_range(0x10000000000, 1),
+            Err(PagingError::ReservedUserAddress)
+        );
         assert_eq!(space.validate_user_range(0xffff_ffff_ffff_ffff, 0), Ok(()));
     }
 

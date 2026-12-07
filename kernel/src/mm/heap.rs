@@ -10,7 +10,10 @@ use core::ptr;
 
 use linked_list_allocator::Heap;
 
-use crate::mm::{frame, paging::{ActivePageTable, PageFlags}};
+use crate::mm::{
+    frame,
+    paging::{ActivePageTable, PageFlags},
+};
 use crate::sync::Spinlock;
 
 /// Early heap capacity, available before physical memory management is initialized.
@@ -46,7 +49,12 @@ struct HeapArena {
 
 impl HeapArena {
     const fn empty() -> Self {
-        Self { heap: Heap::empty(), start: 0, size: 0, active: false }
+        Self {
+            heap: Heap::empty(),
+            start: 0,
+            size: 0,
+            active: false,
+        }
     }
 }
 
@@ -159,7 +167,8 @@ impl KernelHeap {
             return;
         }
 
-        if address >= state.base_start && address < state.base_start.saturating_add(state.base_size) {
+        if address >= state.base_start && address < state.base_start.saturating_add(state.base_size)
+        {
             // SAFETY: caller guarantees the allocation and layout are valid for this heap.
             unsafe {
                 if let Some(non_null) = core::ptr::NonNull::new(ptr) {
@@ -171,7 +180,9 @@ impl KernelHeap {
 
         for arena in state.arenas.iter_mut().filter(|arena| arena.active) {
             let start = arena.start;
-            if (address as u64) >= start && (address as u64) < start.saturating_add(arena.size as u64) {
+            if (address as u64) >= start
+                && (address as u64) < start.saturating_add(arena.size as u64)
+            {
                 // SAFETY: caller guarantees the allocation and layout are valid for this arena.
                 unsafe {
                     if let Some(non_null) = core::ptr::NonNull::new(ptr) {
@@ -265,8 +276,16 @@ fn heap_reclaim_invariant_failure(message: &'static str) -> ! {
 ///
 /// The heap lock is held by the caller. All kernel virtual heap pages are in PML4 slot 2, whose
 /// lower-level tables are shared by the kernel and every process address space.
-fn reclaim_empty_growth_arena(state: &mut HeapState, phys_offset: u64, required_size: usize) -> bool {
-    let Some(index) = state.arenas.iter().position(|arena| can_reclaim_growth_arena(arena, required_size)) else {
+fn reclaim_empty_growth_arena(
+    state: &mut HeapState,
+    phys_offset: u64,
+    required_size: usize,
+) -> bool {
+    let Some(index) = state
+        .arenas
+        .iter()
+        .position(|arena| can_reclaim_growth_arena(arena, required_size))
+    else {
         return false;
     };
     let start = state.arenas[index].start;
@@ -382,7 +401,11 @@ fn grow_and_allocate(state: &mut HeapState, layout: Layout) -> *mut u8 {
     }
 
     if page_table
-        .map_4k_range(virtual_start, &physical_frames[..page_count], PageFlags::KERNEL_DATA)
+        .map_4k_range(
+            virtual_start,
+            &physical_frames[..page_count],
+            PageFlags::KERNEL_DATA,
+        )
         .is_err()
     {
         // map_4k_range rolls back any leaf mappings it created; frame ownership stays here.
@@ -421,7 +444,8 @@ pub fn growth_self_test(allocator: &KernelHeap) -> Result<(), &'static str> {
         return Err("heap growth is not enabled");
     }
     let before = allocator.growth_arena_count();
-    let layout = Layout::from_size_align(600 * 1024, 16).map_err(|_| "invalid growth test layout")?;
+    let layout =
+        Layout::from_size_align(600 * 1024, 16).map_err(|_| "invalid growth test layout")?;
     let first = allocator.allocate(layout);
     if first.is_null() {
         return Err("first large heap allocation failed");
@@ -450,26 +474,35 @@ pub fn growth_self_test(allocator: &KernelHeap) -> Result<(), &'static str> {
 /// This stress path is limited to the opt-in Ring 3 QEMU smoke build.
 #[cfg(feature = "userspace-smoke")]
 pub fn growth_reclaim_self_test(allocator: &KernelHeap) -> Result<(), &'static str> {
-    let guard_layout = Layout::from_size_align(900 * 1024, 16).map_err(|_| "invalid guard layout")?;
+    let guard_layout =
+        Layout::from_size_align(900 * 1024, 16).map_err(|_| "invalid guard layout")?;
     let guard = {
         let mut state = allocator.state.lock();
-        state.heap.allocate_first_fit(guard_layout).map_or(ptr::null_mut(), |block| block.as_ptr())
+        state
+            .heap
+            .allocate_first_fit(guard_layout)
+            .map_or(ptr::null_mut(), |block| block.as_ptr())
     };
     if guard.is_null() {
         return Err("could not reserve early-heap guard block");
     }
 
-    let small_layout = Layout::from_size_align(600 * 1024, 16).map_err(|_| "invalid small layout")?;
+    let small_layout =
+        Layout::from_size_align(600 * 1024, 16).map_err(|_| "invalid small layout")?;
     let mut blocks = [ptr::null_mut(); MAX_GROWTH_ARENAS];
     for index in 0..MAX_GROWTH_ARENAS {
         blocks[index] = allocator.allocate(small_layout);
         if blocks[index].is_null() {
             for block in blocks[..index].iter().copied() {
                 // SAFETY: each block was allocated with small_layout above.
-                unsafe { allocator.deallocate(block, small_layout); }
+                unsafe {
+                    allocator.deallocate(block, small_layout);
+                }
             }
             // SAFETY: guard came directly from the early heap with this layout.
-            unsafe { allocator.deallocate(guard, guard_layout); }
+            unsafe {
+                allocator.deallocate(guard, guard_layout);
+            }
             return Err("could not fill growth arena slots");
         }
     }
@@ -477,19 +510,26 @@ pub fn growth_reclaim_self_test(allocator: &KernelHeap) -> Result<(), &'static s
     if allocator.growth_arena_count() != MAX_GROWTH_ARENAS {
         for block in blocks.iter().copied() {
             // SAFETY: each block was allocated with small_layout above.
-            unsafe { allocator.deallocate(block, small_layout); }
+            unsafe {
+                allocator.deallocate(block, small_layout);
+            }
         }
         // SAFETY: guard came directly from the early heap with this layout.
-        unsafe { allocator.deallocate(guard, guard_layout); }
+        unsafe {
+            allocator.deallocate(guard, guard_layout);
+        }
         return Err("growth arena capacity was not reached");
     }
 
     for block in blocks.iter().copied() {
         // SAFETY: each block was allocated with small_layout above.
-        unsafe { allocator.deallocate(block, small_layout); }
+        unsafe {
+            allocator.deallocate(block, small_layout);
+        }
     }
 
-    let large_layout = Layout::from_size_align(900 * 1024, 16).map_err(|_| "invalid large layout")?;
+    let large_layout =
+        Layout::from_size_align(900 * 1024, 16).map_err(|_| "invalid large layout")?;
     let large = allocator.allocate(large_layout);
     let allocated_from_growth = !large.is_null() && {
         let state = allocator.state.lock();
@@ -503,10 +543,14 @@ pub fn growth_reclaim_self_test(allocator: &KernelHeap) -> Result<(), &'static s
 
     if !large.is_null() {
         // SAFETY: large was returned by this allocator with this exact layout.
-        unsafe { allocator.deallocate(large, large_layout); }
+        unsafe {
+            allocator.deallocate(large, large_layout);
+        }
     }
     // SAFETY: guard came directly from the early heap with this layout.
-    unsafe { allocator.deallocate(guard, guard_layout); }
+    unsafe {
+        allocator.deallocate(guard, guard_layout);
+    }
     if !allocated_from_growth {
         return Err("large allocation did not reclaim an empty growth arena");
     }
@@ -564,7 +608,10 @@ mod tests {
         let heap = KernelHeap::new();
         let mut arena = Box::new(TestArena([0; 32 * 1024]));
         // SAFETY: arena is exclusively owned for the test and outlives all allocations.
-        unsafe { heap.init_region(arena.0.as_mut_ptr(), arena.0.len()).unwrap(); }
+        unsafe {
+            heap.init_region(arena.0.as_mut_ptr(), arena.0.len())
+                .unwrap();
+        }
 
         let layout = Layout::from_size_align(127, 64).unwrap();
         let first = heap.allocate(layout);
@@ -591,7 +638,10 @@ mod tests {
         let heap = KernelHeap::new();
         let mut arena = Box::new(TestArena([0; 32 * 1024]));
         // SAFETY: arena is exclusively owned for the test and outlives heap usage.
-        unsafe { heap.init_region(arena.0.as_mut_ptr(), arena.0.len()).unwrap(); }
+        unsafe {
+            heap.init_region(arena.0.as_mut_ptr(), arena.0.len())
+                .unwrap();
+        }
         // SAFETY: same region remains valid; duplicate initialization must not touch it.
         assert_eq!(
             unsafe { heap.init_region(arena.0.as_mut_ptr(), arena.0.len()) },
@@ -605,7 +655,9 @@ mod tests {
     #[test]
     fn uninitialized_heap_fails_without_dereferencing_memory() {
         let heap = KernelHeap::new();
-        assert!(heap.allocate(Layout::from_size_align(8, 8).unwrap()).is_null());
+        assert!(heap
+            .allocate(Layout::from_size_align(8, 8).unwrap())
+            .is_null());
         assert!(!heap.is_initialized());
         assert!(!heap.growth_enabled());
     }
@@ -617,10 +669,16 @@ mod tests {
 
         let mut arena = Box::new(TestArena([0; 32 * 1024]));
         // SAFETY: arena is exclusively owned for this test.
-        unsafe { heap.init_region(arena.0.as_mut_ptr(), arena.0.len()).unwrap(); }
+        unsafe {
+            heap.init_region(arena.0.as_mut_ptr(), arena.0.len())
+                .unwrap();
+        }
         assert_eq!(heap.enable_growth(0), Ok(()));
         assert!(heap.growth_enabled());
-        assert_eq!(heap.enable_growth(0), Err(HeapInitError::GrowthAlreadyEnabled));
+        assert_eq!(
+            heap.enable_growth(0),
+            Err(HeapInitError::GrowthAlreadyEnabled)
+        );
     }
 
     #[test]
@@ -633,8 +691,14 @@ mod tests {
         assert!(large >= 128 * 1024);
         assert_eq!(large % 4096, 0);
 
-        assert_eq!(growth_arena_size(Layout::from_size_align(GROWTH_ARENA_MAX_SIZE, 4096).unwrap()), None);
-        assert_eq!(growth_arena_size(Layout::from_size_align(8, 2 * GROWTH_ARENA_MAX_SIZE).unwrap()), None);
+        assert_eq!(
+            growth_arena_size(Layout::from_size_align(GROWTH_ARENA_MAX_SIZE, 4096).unwrap()),
+            None
+        );
+        assert_eq!(
+            growth_arena_size(Layout::from_size_align(8, 2 * GROWTH_ARENA_MAX_SIZE).unwrap()),
+            None
+        );
     }
 
     #[test]
@@ -653,14 +717,23 @@ mod tests {
         let mut backing = Box::new(TestArena([0; 32 * 1024]));
         let mut heap = Heap::empty();
         // SAFETY: backing remains alive and exclusively owned for this test.
-        unsafe { heap.init(backing.0.as_mut_ptr(), backing.0.len()); }
+        unsafe {
+            heap.init(backing.0.as_mut_ptr(), backing.0.len());
+        }
         let layout = Layout::from_size_align(128, 16).unwrap();
         let allocation = heap.allocate_first_fit(layout).unwrap();
-        let mut arena = HeapArena { heap, start: 0x1000, size: backing.0.len(), active: true };
+        let mut arena = HeapArena {
+            heap,
+            start: 0x1000,
+            size: backing.0.len(),
+            active: true,
+        };
 
         assert!(!can_reclaim_growth_arena(&arena, 64 * 1024));
         // SAFETY: allocation came from this arena with the exact layout above.
-        unsafe { arena.heap.deallocate(allocation, layout); }
+        unsafe {
+            arena.heap.deallocate(allocation, layout);
+        }
         assert!(can_reclaim_growth_arena(&arena, 64 * 1024));
         assert!(!can_reclaim_growth_arena(&arena, 16 * 1024));
         arena.active = false;

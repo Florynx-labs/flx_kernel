@@ -49,7 +49,9 @@ pub fn load_elf(space: &mut AddressSpace, bytes: &[u8]) -> Result<u64, ElfLoadEr
     }
 
     for segment in image.segments() {
-        if segment.file_size == 0 { continue; }
+        if segment.file_size == 0 {
+            continue;
+        }
         let start = match usize::try_from(segment.file_offset) {
             Ok(value) => value,
             Err(_) => {
@@ -110,6 +112,8 @@ mod tests {
     // Host tests cannot safely construct an AddressSpace because that requires live x86 paging.
     // This helper exercises the exact parser gate without touching privileged CPU state.
     fn load_elf_unreachable_for_test(bytes: &[u8]) -> Result<u64, ElfLoadError> {
-        ElfImage::parse(bytes).map(|image| image.entry).map_err(ElfLoadError::InvalidElf)
+        ElfImage::parse(bytes)
+            .map(|image| image.entry)
+            .map_err(ElfLoadError::InvalidElf)
     }
 }

@@ -6,6 +6,8 @@ Florynx Labs veut construire au Mali un système d’exploitation généraliste 
 
 Cette vision est un objectif produit. Aujourd’hui, seul le démarrage UEFI x86_64 du noyau complet est validé sous QEMU. AArch64 n’a qu’un smoke test firmware indépendant; RISC-V n’a que des vérifications isolées. Le support d’une architecture sera annoncé après un démarrage et des tests du noyau complet sur cette architecture.
 
+Les profils matériels ciblés et leur état de validation sont suivis dans la [matrice PC, serveur, mobile, automobile et RISC-V](architecture/device-support-matrix.md). Les téléphones et calculateurs automobiles exigent des ports et pilotes propres aux cartes choisies; ils ne sont pas encore supportés.
+
 ## Principes de conception
 
 ### Conçu au Mali, utile au-delà

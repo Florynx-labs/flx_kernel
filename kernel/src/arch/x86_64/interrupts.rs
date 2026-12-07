@@ -276,7 +276,11 @@ extern "C" fn flx_interrupt_dispatch(frame: *mut InterruptFrame) -> *mut Interru
         crate::arch::x86_64::context::on_task_exit_interrupt(frame)
     } else if let Some(handler) = handler_for(vector) {
         handler(frame);
-        current_frame
+        if vector == crate::drivers::io_apic::PIT_TIMER_VECTOR as usize {
+            crate::arch::x86_64::context::on_timer_interrupt(frame)
+        } else {
+            current_frame
+        }
     } else {
         crate::kwarn!("Unhandled interrupt vector {}", vector);
         current_frame

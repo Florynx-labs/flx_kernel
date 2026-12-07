@@ -14,10 +14,11 @@ class ArchitectureSupportContractTests(unittest.TestCase):
         self.assertIn("Blocked on a target-neutral boot handoff", doc)
         self.assertIn("does **not** call the production kernel entry point", doc)
 
-    def test_riscv_is_compile_only_not_boot_ready(self):
+    def test_riscv_standalone_smoke_is_not_full_kernel_boot_ready(self):
         doc = (ROOT / "docs/architecture/multiarch-implementation-status.md").read_text()
         self.assertIn("| RISC-V 64 |", doc)
-        self.assertIn("RISC-V compile-check only", doc)
+        self.assertIn("isolated RISC-V smoke test only", doc)
+        self.assertIn("no RISC-V full-kernel boot", doc)
         self.assertIn("Do not add fake/no-op CPU primitives", doc)
 
     def test_common_entry_uses_the_cpu_hal_for_interrupts_and_halt(self):

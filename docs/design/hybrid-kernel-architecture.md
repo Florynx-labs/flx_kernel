@@ -81,7 +81,7 @@ Current state: **not implemented** as a production subsystem. The current syscal
 
 Keep VFS namespace and object lifetime policy architecture-neutral. Filesystems and device drivers implement narrow interfaces. Storage and network drivers may move to user mode only after DMA isolation and restartable IPC are real.
 
-Current state: **not implemented**.
+Current state: **early implementation**. x86_64 has bounded PCI discovery, a static legacy-device registry, and polling VirtIO RNG/block/network drivers with checked DMA queues. Each driver can bind up to four instances with independent queue state and DMA arenas. The block driver reads up to eight sectors per request. A minimal read-only FAT16 reader supports super-floppy volumes or one primary MBR FAT16 partition and root 8.3 files, including multi-cluster chains. VirtIO net provides bounded Ethernet RX/TX and an allocation-free IPv4 interface with per-NIC ARP cache, UDP queue and statistics, next-hop selection, and local UDP delivery. Host tests pass; QEMU boots two isolated RNG instances, two block disks and two NICs on separate subnets, then validates ARP and TFTP UDP RX through both interfaces. Dynamic address configuration, DHCP, sockets, GPT, extended/logical partitions, IOMMU isolation, subdirectories, long names, VFS, and writable storage are not implemented.
 
 ## 4. Concurrency and SMP
 

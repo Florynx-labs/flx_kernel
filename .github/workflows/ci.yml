@@ -74,6 +74,11 @@ jobs:
           RUSTC_BOOTSTRAP: "1"
         run: tools/ci/check_boot.sh 150
 
+      - name: Boot test with PIC fallback
+        env:
+          RUSTC_BOOTSTRAP: "1"
+        run: tools/ci/check_boot.sh 150 pic-fallback
+
       - name: Ring 3 ELF + write syscall smoke test
         env:
           RUSTC_BOOTSTRAP: "1"
@@ -116,14 +121,30 @@ jobs:
             aarch64-uefi-serial.log
             aarch64-uefi-qemu-debug.log
 
-  riscv64-primitives-check:
-    name: RISC-V 64 primitive cross-check (compile only)
+  riscv64-qemu-smoke:
+    name: RISC-V 64 S-mode/SBI smoke (QEMU virt)
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
 
       - name: Install RISC-V 64 Rust target
         run: rustup target add riscv64gc-unknown-none-elf
 
+      - name: Install QEMU RISC-V system emulator
+        run: |
+          sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 update
+          sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 install -y --no-install-recommends qemu-system-misc opensbi
+
       - name: Cross-check RISC-V supervisor and SBI primitives
-        run: cargo check --package flx-riscv64-smoke --target riscv64gc-unknown-none-elf --color never
+        run: cargo check --package flx-riscv64-smoke --lib --target riscv64gc-unknown-none-elf --color never
+
+      - name: Boot RISC-V S-mode smoke under QEMU/OpenSBI
+        run: bash tools/ci/check_riscv64_qemu.sh 20
+
+      - name: Upload RISC-V QEMU serial log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: riscv64-qemu-serial-log
+          path: riscv64-qemu-serial.log

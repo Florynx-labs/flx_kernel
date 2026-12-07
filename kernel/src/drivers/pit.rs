@@ -21,6 +21,11 @@ fn on_tick(_frame: &mut InterruptFrame) {
     TICKS.fetch_add(1, Ordering::Relaxed);
 }
 
+fn on_ioapic_tick(_frame: &mut InterruptFrame) {
+    TICKS.fetch_add(1, Ordering::Relaxed);
+    crate::drivers::local_apic::end_of_interrupt();
+}
+
 /// Programs channel 0 at [`TICK_HZ`], registers the IRQ 0 handler and unmasks the line.
 pub fn init() {
     let divisor = (PIT_BASE_HZ / TICK_HZ) as u16;
@@ -34,6 +39,11 @@ pub fn init() {
     }
     register_handler(IRQ_BASE, on_tick);
     pic::unmask(0);
+}
+
+/// Registers the PIT handler on the dedicated IO-APIC vector before routing is enabled.
+pub fn register_ioapic_handler() {
+    register_handler(crate::drivers::io_apic::PIT_TIMER_VECTOR, on_ioapic_tick);
 }
 
 /// Number of timer ticks since the timer was started.

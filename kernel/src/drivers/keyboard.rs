@@ -132,6 +132,16 @@ pub fn init() {
     pic::unmask(1);
 }
 
+/// Registers the keyboard handler on its dedicated IO-APIC vector before routing is enabled.
+pub fn register_ioapic_handler() {
+    register_handler(crate::drivers::io_apic::PS2_KEYBOARD_VECTOR, on_ioapic_key);
+}
+
+fn on_ioapic_key(frame: &mut InterruptFrame) {
+    on_key(frame);
+    crate::drivers::local_apic::end_of_interrupt();
+}
+
 /// Returns the next decoded character from the keyboard buffer, if any.
 pub fn read_char() -> Option<u8> {
     KEYBOARD.lock().pop()

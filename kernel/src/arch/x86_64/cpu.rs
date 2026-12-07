@@ -1,6 +1,6 @@
 //! x86_64 CPU low-level controls and hardware identification.
 
-use core::arch::x86_64::__cpuid;
+use core::arch::x86_64::{__cpuid, __cpuid_count};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FpuInitError {
@@ -131,6 +131,37 @@ pub fn read_tsc() -> u64 {
         );
     }
     ((high as u64) << 32) | low as u64
+}
+
+/// Returns the nominal TSC frequency when CPUID leaf 0x15 fully enumerates it.
+///
+/// No guessed clock rate is used: virtual machines and some processors do not expose enough
+/// data, in which case callers should keep reporting raw TSC ticks.
+pub fn tsc_frequency_hz() -> Option<u64> {
+    if __cpuid(0).eax < 0x15 {
+        return None;
+    }
+    let ratio = __cpuid_count(0x15, 0);
+    let denominator = ratio.eax as u64;
+    let numerator = ratio.ebx as u64;
+    let crystal_hz = ratio.ecx as u64;
+    if denominator == 0 || numerator == 0 || crystal_hz == 0 {
+        return None;
+    }
+    let frequency = crystal_hz.checked_mul(numerator)? / denominator;
+    (frequency != 0).then_some(frequency)
+}
+
+/// Converts TSC ticks to microseconds without requiring a potentially overflowing wide product.
+pub fn tsc_ticks_to_micros(ticks: u64, frequency_hz: u64) -> Option<u64> {
+    if frequency_hz == 0 {
+        return None;
+    }
+    let whole_seconds = ticks / frequency_hz;
+    let fractional_ticks = ticks % frequency_hz;
+    whole_seconds
+        .checked_mul(1_000_000)?
+        .checked_add(fractional_ticks.checked_mul(1_000_000)? / frequency_hz)
 }
 
 /// Puts the CPU into a low-power halt state until the next interrupt arrives (`hlt`).

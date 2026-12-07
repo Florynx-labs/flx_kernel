@@ -1,8 +1,8 @@
 //! Framebuffer console writer with scrolling and color support.
 
-use core::fmt;
-use bootloader_api::info::{FrameBufferInfo, PixelFormat};
 use super::font::{get_glyph, FONT_HEIGHT, FONT_WIDTH};
+use bootloader_api::info::{FrameBufferInfo, PixelFormat};
+use core::fmt;
 
 /// RGB 24-bit color representation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -95,29 +95,58 @@ impl FrameBufferWriter {
 
         let stride = self.info.stride;
         let bpp = self.info.bytes_per_pixel;
-        let byte_offset = (y * stride + x) * bpp;
-
-        if byte_offset + bpp > self.buffer.len() {
+        if stride < self.width() || bpp == 0 {
             return;
         }
+        let Some(pixel_index) = y.checked_mul(stride).and_then(|row| row.checked_add(x)) else {
+            return;
+        };
+        let Some(byte_offset) = pixel_index.checked_mul(bpp) else {
+            return;
+        };
 
         match self.info.pixel_format {
             PixelFormat::Rgb => {
+                if bpp < 3
+                    || byte_offset
+                        .checked_add(3)
+                        .map_or(true, |end| end > self.buffer.len())
+                {
+                    return;
+                }
                 self.buffer[byte_offset] = color.r;
                 self.buffer[byte_offset + 1] = color.g;
                 self.buffer[byte_offset + 2] = color.b;
             }
             PixelFormat::Bgr => {
+                if bpp < 3
+                    || byte_offset
+                        .checked_add(3)
+                        .map_or(true, |end| end > self.buffer.len())
+                {
+                    return;
+                }
                 self.buffer[byte_offset] = color.b;
                 self.buffer[byte_offset + 1] = color.g;
                 self.buffer[byte_offset + 2] = color.r;
             }
             PixelFormat::U8 => {
+                if byte_offset >= self.buffer.len() {
+                    return;
+                }
                 // Grayscale luminance fallback
-                let gray = ((color.r as u32 * 77 + color.g as u32 * 150 + color.b as u32 * 29) >> 8) as u8;
+                let gray =
+                    ((color.r as u32 * 77 + color.g as u32 * 150 + color.b as u32 * 29) >> 8) as u8;
                 self.buffer[byte_offset] = gray;
             }
             _ => {
+                if bpp < 3
+                    || byte_offset
+                        .checked_add(3)
+                        .map_or(true, |end| end > self.buffer.len())
+                {
+                    return;
+                }
                 // Default BGR fallback
                 self.buffer[byte_offset] = color.b;
                 self.buffer[byte_offset + 1] = color.g;
@@ -149,7 +178,11 @@ impl FrameBufferWriter {
                 for (row, &byte) in glyph.iter().enumerate() {
                     for col in 0..FONT_WIDTH {
                         let bit = (byte >> (7 - col)) & 1;
-                        let color = if bit != 0 { self.fg_color } else { self.bg_color };
+                        let color = if bit != 0 {
+                            self.fg_color
+                        } else {
+                            self.bg_color
+                        };
                         self.write_pixel(self.cursor_x + col, self.cursor_y + row, color);
                     }
                 }
@@ -172,10 +205,19 @@ impl FrameBufferWriter {
     fn scroll(&mut self) {
         let stride = self.info.stride;
         let bpp = self.info.bytes_per_pixel;
-        let row_bytes = stride * bpp;
-        let scroll_bytes = FONT_HEIGHT * row_bytes;
+        let Some(row_bytes) = stride.checked_mul(bpp) else {
+            self.cursor_y = 0;
+            return;
+        };
+        let Some(scroll_bytes) = FONT_HEIGHT.checked_mul(row_bytes) else {
+            self.cursor_y = 0;
+            return;
+        };
         let height = self.height();
-        let total_bytes = height * row_bytes;
+        let Some(total_bytes) = height.checked_mul(row_bytes) else {
+            self.cursor_y = 0;
+            return;
+        };
 
         if scroll_bytes >= total_bytes || total_bytes > self.buffer.len() {
             self.cursor_y = 0;

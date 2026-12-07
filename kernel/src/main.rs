@@ -1,4 +1,4 @@
-//! FLX Kernel — Core Entry Point (Milestone v0.2.0)
+//! FLX Kernel — Core Entry Point (Milestone v0.3.0)
 //!
 //! Developed by Florynx Labs.
 //! High-performance, modular, secure general-purpose operating system kernel in Rust no_std.
@@ -12,8 +12,10 @@ pub mod arch;
 pub mod boot;
 pub mod drivers;
 pub mod framebuffer;
+pub mod fs;
 pub mod logging;
 pub mod mm;
+pub mod net;
 
 #[global_allocator]
 pub(crate) static GLOBAL_ALLOCATOR: mm::heap::KernelHeap = mm::heap::KernelHeap::new();
@@ -30,7 +32,7 @@ use bootloader_api::config::Mapping;
 use bootloader_api::{entry_point, BootInfo, BootloaderConfig};
 use log::LevelFilter;
 
-pub const KERNEL_VERSION: &str = "0.2.0";
+pub const KERNEL_VERSION: &str = "0.3.0";
 
 /// Bootloader configuration requesting dynamic physical memory mapping.
 pub static BOOTLOADER_CONFIG: BootloaderConfig = {
@@ -43,6 +45,9 @@ entry_point!(kernel_main, config = &BOOTLOADER_CONFIG);
 
 /// Kernel entry point called by the UEFI bootloader.
 fn kernel_main(boot_info: &'static mut BootInfo) -> ! {
+    let boot_start_tsc = arch::x86_64::cpu::read_tsc();
+    let mut tsc_frequency_hz = arch::x86_64::cpu::tsc_frequency_hz();
+    let mut tsc_frequency_source = "CPUID";
     // 0. Keep local interrupts masked until this kernel has installed its own
     //    exception environment and initialized the matching interrupt controller.
     //    Firmware interrupt state is not part of the kernel's runtime contract.
@@ -197,6 +202,228 @@ fn kernel_main(boot_info: &'static mut BootInfo) -> ! {
         None => kerror!("Frame allocator: no physical memory mapping from bootloader"),
     }
 
+    #[cfg(target_arch = "x86_64")]
+    let acpi_topology: Option<arch::x86_64::acpi::MadtInfo>;
+    #[cfg(target_arch = "x86_64")]
+    let io_apic_inventory: Option<drivers::io_apic::IoApicInventory>;
+
+    #[cfg(target_arch = "x86_64")]
+    {
+        acpi_topology = match (boot_info.rsdp_addr.into_option(), phys_offset) {
+            (Some(rsdp), Some(offset)) => {
+                // SAFETY: The UEFI bootloader provides the ACPI RSDP and this kernel requested
+                // its physical-memory mapping. The parser bounds every firmware table read.
+                match unsafe { arch::x86_64::acpi::discover(rsdp, offset) } {
+                    Ok(topology) => {
+                        kok!(
+                            "ACPI MADT ({} CPU(s), {} I/O APIC(s), {} IRQ override(s))",
+                            topology.cpu_count, topology.io_apic_count, topology.irq_override_count
+                        );
+                        Some(topology)
+                    }
+                    Err(error) => {
+                        kwarn!("ACPI MADT discovery unavailable: {:?}", error);
+                        None
+                    }
+                }
+            }
+            _ => {
+                kwarn!("ACPI MADT discovery unavailable: firmware pointer or physical map missing");
+                None
+            }
+        };
+        io_apic_inventory = if let (Some(topology), Some(offset)) = (acpi_topology.as_ref(), phys_offset) {
+            // SAFETY: ACPI supplied the IO-APIC MMIO addresses and the bootloader maps physical
+            // memory; the probe maps each register page uncached and performs read-only access.
+            match unsafe { drivers::io_apic::probe(topology, offset) } {
+                Ok(inventory) if inventory.count > 0 => {
+                    kok!(
+                        "IO-APIC MMIO probe ({} controller(s), {} redirection entries; PIC routing retained)",
+                        inventory.count, inventory.total_redirection_entries
+                    );
+                    Some(inventory)
+                }
+                Ok(_) => {
+                    kwarn!("IO-APIC MMIO probe found no controllers");
+                    None
+                }
+                Err(error) => {
+                    kwarn!("IO-APIC MMIO probe unavailable: {:?}; PIC retained", error);
+                    None
+                }
+            }
+        } else { None };
+
+        // Scan PCI before enabling interrupts. Enumeration itself is read-only; a bound driver
+        // may later enable only the resources it has validated for its specific device.
+        let (pci_devices, pci_buses, pci_overflow) = drivers::pci::init();
+        if pci_devices == 0 {
+            kwarn!("PCI scan found no functions across {} bus(es)", pci_buses);
+        } else if pci_overflow {
+            kwarn!("PCI inventory capped at {} devices across {} buses", pci_devices, pci_buses);
+        } else {
+            kok!("PCI inventory ({} functions across {} bus(es))", pci_devices, pci_buses);
+        }
+        let mut decoded_bars = 0usize;
+        let mut display_controllers = 0usize;
+        let mut first_display_controller = None;
+        for device_index in 0..drivers::pci::device_count() {
+            if let Some(device) = drivers::pci::device(device_index) {
+                if device.class_code == 0x03 {
+                    display_controllers += 1;
+                    if first_display_controller.is_none() {
+                        first_display_controller = Some(device);
+                    }
+                }
+                for bar_index in 0..6 {
+                    if device.bar(bar_index).is_some() {
+                        decoded_bars += 1;
+                    }
+                }
+            }
+        }
+        if decoded_bars == 0 {
+            kwarn!("PCI inventory contains no implemented BARs");
+        } else {
+            kok!("PCI BAR decode ({} implemented resource(s))", decoded_bars);
+        }
+        if let Some(display) = first_display_controller {
+            kok!(
+                "PCI display inventory ({} controller(s), first {:04x}:{:04x} class {:02x}/{:02x}; GOP console only)",
+                display_controllers,
+                display.vendor_id,
+                display.device_id,
+                display.class_code,
+                display.subclass
+            );
+        } else {
+            kwarn!("PCI display controller not found; firmware framebuffer may still be available");
+        }
+        if let Some(offset) = phys_offset {
+            match drivers::virtio_rng::init_all(offset) {
+                Ok(instance_count) => {
+                    let mut all_instances_passed = true;
+                    for instance in 0..instance_count {
+                        let mut sample = [0u8; 16];
+                        if let Err(error) = drivers::virtio_rng::fill_bytes(
+                            drivers::virtio_rng::VirtioRngId(instance),
+                            &mut sample,
+                        ) {
+                            all_instances_passed = false;
+                            kwarn!("VirtIO RNG instance {} read failed: {:?}", instance, error);
+                        }
+                        sample.fill(0);
+                    }
+                    if all_instances_passed {
+                        kok!("VirtIO RNG (legacy PCI, 64-byte probe + 16-byte read)");
+                        kok!("VirtIO RNG instances ({} isolated DMA queues)", instance_count);
+                    }
+                }
+                Err(error) => kwarn!("VirtIO RNG unavailable: {:?}", error),
+            }
+        } else {
+            kwarn!("VirtIO RNG unavailable: physical memory map is missing");
+        }
+        if let Some(offset) = phys_offset {
+            match drivers::virtio_net::init_all(offset) {
+                Ok(instance_count) => {
+                    if let Some(mac) = drivers::virtio_net::mac_address_for(
+                        drivers::virtio_net::VirtioNetId(0),
+                    ) {
+                        network_protocol_smoke(mac);
+                        if instance_count > 1 {
+                            network_secondary_instance_smoke();
+                        }
+                    } else {
+                        kwarn!("VirtIO net primary instance has no MAC address");
+                    }
+                }
+                Err(error) => kwarn!("VirtIO net unavailable: {:?}", error),
+            }
+        } else {
+            kwarn!("VirtIO net unavailable: physical memory map is missing");
+        }
+        if let Some(offset) = phys_offset {
+            let init_result = drivers::virtio_block::init_all(offset).and_then(|count| {
+                drivers::virtio_block::capacity(drivers::virtio_block::VirtioBlockId(0))
+                    .map(|sectors| (count, sectors))
+            });
+            match init_result {
+                Ok((instance_count, sectors)) if sectors >= 16 => {
+                    let mut first = [0u8; 4096];
+                    let mut second = [0u8; 4096];
+                    let read_result = drivers::virtio_block::read_sectors(0, &mut first)
+                        .and_then(|()| drivers::virtio_block::read_sectors(8, &mut second));
+                    match read_result {
+                        Ok(()) => {
+                            let mut all_instances_verified = true;
+                            for instance in 1..instance_count {
+                                let mut mbr = [0u8; 512];
+                                let read = drivers::virtio_block::read_sectors_from(
+                                    drivers::virtio_block::VirtioBlockId(instance),
+                                    0,
+                                    &mut mbr,
+                                );
+                                if read.is_err()
+                                    || mbr[446 + 4] != 0x06
+                                    || mbr[510..512] != [0x55, 0xaa]
+                                {
+                                    all_instances_verified = false;
+                                }
+                                mbr.fill(0);
+                            }
+                            let matches_fixture = first[446 + 4] == 0x06
+                                && first[446 + 8..446 + 12]
+                                    == 2048u32.to_le_bytes()
+                                && first[446 + 12..446 + 16]
+                                    == 8192u32.to_le_bytes()
+                                && first[510..512] == [0x55, 0xaa]
+                                && first[512..].iter().all(|byte| *byte == 0)
+                                && second.iter().all(|byte| *byte == 0);
+                            if matches_fixture && all_instances_verified {
+                                kok!("VirtIO block (read-only MBR window verified / {} sectors)", sectors);
+                                kok!("VirtIO block instances ({} isolated DMA queues)", instance_count);
+                                match fs::fat16::Fat16::mount(sectors) {
+                                    Ok(volume) => {
+                                        let mut contents = [0u8; 700];
+                                        let greeting = b"FLX FAT16 says hello from QEMU.\n";
+                                        match volume.read_root_file(b"HELLO   TXT", &mut contents) {
+                                            Ok(length)
+                                                if length == contents.len()
+                                                    && &contents[..greeting.len()] == greeting
+                                                    && contents[greeting.len()..]
+                                                        .iter()
+                                                        .enumerate()
+                                                        .all(|(index, byte)| {
+                                                            *byte == b'A' + (index % 26) as u8
+                                                        }) =>
+                                            {
+                                                kok!("FAT16 read-only (HELLO.TXT, {} bytes across two clusters)", length);
+                                            }
+                                            Ok(_) => kwarn!("FAT16 file contents did not match the test image"),
+                                            Err(error) => kwarn!("FAT16 root file read failed: {:?}", error),
+                                        }
+                                        contents.fill(0);
+                                    }
+                                    Err(error) => kwarn!("FAT16 mount failed: {:?}", error),
+                                }
+                            } else {
+                                kwarn!("VirtIO block read completed with unexpected data");
+                            }
+                        }
+                        Err(error) => kwarn!("VirtIO block multi-sector read failed: {:?}", error),
+                    }
+                    first.fill(0);
+                    second.fill(0);
+                }
+                Ok((_, sectors)) => kwarn!("VirtIO block test disk is too small ({} sectors)", sectors),
+                Err(error) => kwarn!("VirtIO block unavailable: {:?}", error),
+            }
+        } else {
+            kwarn!("VirtIO block unavailable: physical memory map is missing");
+        }
+    }
+
     // 9b. Paging smoke test: inspect the bootloader's active CR3 without replacing it.
     // This deliberately translates existing kernel text and does not modify live mappings.
     if let Some(offset) = phys_offset {
@@ -216,17 +443,71 @@ fn kernel_main(boot_info: &'static mut BootInfo) -> ! {
     // 10. x86_64 legacy device path: PIC, PIT (100 Hz), and PS/2 keyboard.
     //     These drivers remain target-specific until their device interfaces are split.
     drivers::pic::init();
+    let local_apic_ready = match drivers::local_apic::init_x2apic() {
+        Ok(()) => {
+            kok!("Local APIC (x2APIC MSR interface enabled; legacy IRQs use PIC fallback until routed)");
+            true
+        }
+        Err(error) => {
+            kwarn!("Local APIC x2APIC unavailable: {:?}; retaining PIC", error);
+            false
+        }
+    };
     drivers::pit::init();
     drivers::keyboard::init();
+    let mouse_ready = match drivers::ps2_mouse::init() {
+        Ok(()) => {
+            kok!("PS/2 mouse (IRQ12, bounded packet queue ready)");
+            true
+        }
+        Err(error) => {
+            kwarn!("PS/2 mouse unavailable: {:?}", error);
+            false
+        }
+    };
     arch::enable_local_interrupts();
 
+    if local_apic_ready {
+        match drivers::local_apic::trigger_self_ipi() {
+            Ok(()) => {
+                let mut spins = 0usize;
+                while drivers::local_apic::self_ipi_count() == 0 && spins < 1_000_000 {
+                    core::hint::spin_loop();
+                    spins += 1;
+                }
+                if drivers::local_apic::self_ipi_count() == 1 {
+                    kok!("Local APIC self-IPI dispatch and EOI validated");
+                } else {
+                    kwarn!("Local APIC self-IPI timed out; PIC remains active");
+                }
+            }
+            Err(error) => kwarn!("Local APIC self-IPI skipped: {:?}", error),
+        }
+    }
+
     // Bounded wait: prove the timer IRQ fires without risking a hang if it does not.
+    let tsc_calibration_start = arch::x86_64::cpu::read_tsc();
+    let pit_calibration_start = drivers::pit::ticks();
     let mut spins: u64 = 0;
     while drivers::pit::ticks() < 10 && spins < 200_000_000 {
         core::hint::spin_loop();
         spins += 1;
     }
     if drivers::pit::ticks() >= 10 {
+        if tsc_frequency_hz.is_none() {
+            let elapsed_pit_ticks = drivers::pit::ticks().saturating_sub(pit_calibration_start);
+            if elapsed_pit_ticks != 0 {
+                let elapsed_tsc = arch::x86_64::cpu::read_tsc()
+                    .wrapping_sub(tsc_calibration_start);
+                let calibrated_hz = elapsed_tsc
+                    .saturating_mul(drivers::pit::TICK_HZ as u64)
+                    / elapsed_pit_ticks;
+                if calibrated_hz != 0 {
+                    tsc_frequency_hz = Some(calibrated_hz);
+                    tsc_frequency_source = "PIT calibration";
+                }
+            }
+        }
         kok!(
             "Timer IRQ (PIT {} Hz, {} ticks, uptime {} ms)",
             drivers::pit::TICK_HZ,
@@ -235,6 +516,118 @@ fn kernel_main(boot_info: &'static mut BootInfo) -> ! {
         );
     } else {
         kerror!("Timer IRQ: no ticks received");
+    }
+    if local_apic_ready {
+        match drivers::local_apic::calibrate_and_test_timer() {
+            Ok(timer_hz) => kok!(
+                "Local APIC timer (calibrated {} Hz, periodic delivery validated; PIT remains active)",
+                timer_hz
+            ),
+            Err(error) => kwarn!("Local APIC timer validation failed: {:?}; PIT remains active", error),
+        }
+    }
+    if local_apic_ready {
+        if let (Some(topology), Some(inventory)) =
+            (acpi_topology.as_ref(), io_apic_inventory.as_ref())
+        {
+            match drivers::local_apic::io_apic_destination_id() {
+                Ok(destination) => {
+                    drivers::pit::register_ioapic_handler();
+                    match drivers::io_apic::route_legacy_irq(
+                        inventory,
+                        topology,
+                        0,
+                        drivers::io_apic::PIT_TIMER_VECTOR,
+                        destination,
+                    ) {
+                        Ok(gsi) => {
+                            drivers::pic::mask(0);
+                            match drivers::io_apic::unmask_gsi(inventory, gsi) {
+                                Ok(()) => {
+                                    let start = drivers::pit::ticks();
+                                    let target = start.saturating_add(10);
+                                    let mut spins = 0u64;
+                                    while drivers::pit::ticks() < target && spins < 500_000_000 {
+                                        core::hint::spin_loop();
+                                        spins += 1;
+                                    }
+                                    if drivers::pit::ticks() >= target {
+                                        kok!(
+                                            "PIT IRQ routed via IO-APIC (GSI {}, vector {:#x}; PIC fallback masked)",
+                                            gsi, drivers::io_apic::PIT_TIMER_VECTOR
+                                        );
+                                    } else {
+                                        let _ = drivers::io_apic::mask_gsi(inventory, gsi);
+                                        drivers::pic::unmask(0);
+                                        kwarn!("IO-APIC PIT route timed out; restored PIC timer fallback");
+                                    }
+                                }
+                                Err(error) => {
+                                    drivers::pic::unmask(0);
+                                    kwarn!("IO-APIC PIT route could not be enabled: {:?}; PIC restored", error);
+                                }
+                            }
+                        }
+                        Err(error) => kwarn!("IO-APIC PIT route setup failed: {:?}; PIC retained", error),
+                    }
+                }
+                Err(error) => kwarn!("IO-APIC route skipped: {:?}; PIC retained", error),
+            }
+        }
+    }
+
+    // Route PS/2 IRQs only when their devices initialized. Mask the PIC line before enabling
+    // the APIC route to avoid duplicate delivery; restore it if IO-APIC activation fails.
+    if local_apic_ready {
+        if let (Some(topology), Some(inventory)) =
+            (acpi_topology.as_ref(), io_apic_inventory.as_ref())
+        {
+            if let Ok(destination) = drivers::local_apic::io_apic_destination_id() {
+                drivers::keyboard::register_ioapic_handler();
+                match drivers::io_apic::route_legacy_irq(
+                    inventory,
+                    topology,
+                    1,
+                    drivers::io_apic::PS2_KEYBOARD_VECTOR,
+                    destination,
+                ) {
+                    Ok(gsi) => {
+                        drivers::pic::mask(1);
+                        if drivers::io_apic::unmask_gsi(inventory, gsi).is_ok() {
+                            kok!("PS/2 keyboard IRQ routed via IO-APIC (GSI {}, vector {:#x})", gsi, drivers::io_apic::PS2_KEYBOARD_VECTOR);
+                        } else {
+                            let _ = drivers::io_apic::mask_gsi(inventory, gsi);
+                            drivers::pic::unmask(1);
+                            kwarn!("Keyboard IO-APIC route could not be enabled; PIC restored");
+                        }
+                    }
+                    Err(error) => kwarn!("Keyboard IO-APIC route setup failed: {:?}; PIC retained", error),
+                }
+
+                if mouse_ready {
+                    drivers::ps2_mouse::register_ioapic_handler();
+                    match drivers::io_apic::route_legacy_irq(
+                        inventory,
+                        topology,
+                        12,
+                        drivers::io_apic::PS2_MOUSE_VECTOR,
+                        destination,
+                    ) {
+                        Ok(gsi) => {
+                            drivers::pic::mask(12);
+                            if drivers::io_apic::unmask_gsi(inventory, gsi).is_ok() {
+                                kok!("PS/2 mouse IRQ routed via IO-APIC (GSI {}, vector {:#x})", gsi, drivers::io_apic::PS2_MOUSE_VECTOR);
+                            } else {
+                                let _ = drivers::io_apic::mask_gsi(inventory, gsi);
+                                drivers::pic::unmask(12);
+                                kwarn!("Mouse IO-APIC route could not be enabled; PIC restored");
+                            }
+                        }
+                        Err(error) => kwarn!("Mouse IO-APIC route setup failed: {:?}; PIC retained", error),
+                    }
+                }
+            }
+        }
     }
 
     // Exercise the architecture-neutral round-robin policy before wiring it to PIT preemption.
@@ -293,6 +686,26 @@ fn kernel_main(boot_info: &'static mut BootInfo) -> ! {
     //     Keyboard polling remains part of the current x86_64 bring-up path.
     #[cfg(not(feature = "userspace-smoke"))]
     {
+    let boot_to_idle_tsc = arch::x86_64::cpu::read_tsc().wrapping_sub(boot_start_tsc);
+    let boot_to_idle_us = tsc_frequency_hz
+        .and_then(|frequency| arch::x86_64::cpu::tsc_ticks_to_micros(boot_to_idle_tsc, frequency));
+    if let Some(stats) = mm::frame::stats() {
+        let free_mib = (stats.free_frames as u64 * mm::frame::FRAME_SIZE) / (1024 * 1024);
+        if let Some(boot_to_idle_us) = boot_to_idle_us {
+            crate::serial_println!(
+                "[PERF] boot-to-idle: {} us ({} TSC ticks @ {} Hz, {}); free memory {} MiB ({} / {} frames)",
+                boot_to_idle_us, boot_to_idle_tsc, tsc_frequency_hz.unwrap_or(0),
+                tsc_frequency_source, free_mib, stats.free_frames, stats.total_frames
+            );
+        } else {
+            crate::serial_println!(
+                "[PERF] boot-to-idle: {} TSC ticks (frequency unavailable); free memory {} MiB ({} / {} frames)",
+                boot_to_idle_tsc, free_mib, stats.free_frames, stats.total_frames
+            );
+        }
+    } else {
+        crate::serial_println!("[PERF] boot-to-idle: {} TSC ticks; frame stats unavailable", boot_to_idle_tsc);
+    }
     let mut preemption_round_trip_reported = false;
     loop {
         while let Some(c) = drivers::keyboard::read_char() {
@@ -328,4 +741,244 @@ fn kernel_main(boot_info: &'static mut BootInfo) -> ! {
         arch::wait_for_interrupt();
     }
     }
+}
+
+#[cfg(target_arch = "x86_64")]
+fn network_protocol_smoke(mac: [u8; 6]) {
+    const LOCAL_IP: [u8; 4] = [10, 0, 2, 15];
+    const PEER_IP: [u8; 4] = [10, 0, 2, 2];
+    const POLL_LIMIT: usize = 2_000_000;
+    if let Err(error) = net::interface::init(
+        mac,
+        net::stack::Ipv4Config {
+            address: LOCAL_IP,
+            netmask: [255, 255, 255, 0],
+            gateway: PEER_IP,
+        },
+    ) {
+        kwarn!("IPv4 interface initialization failed: {:?}", error);
+        return;
+    }
+    if net::interface::send_udp(PEER_IP, 9000, 9001, b"flx-smoke-udp-ping-01")
+        != Err(net::interface::InterfaceError::NeighborPending(PEER_IP))
+    {
+        kwarn!("Initial UDP send did not start ARP resolution");
+        return;
+    }
+
+    let mut resolved = false;
+    for _ in 0..POLL_LIMIT {
+        match net::interface::poll() {
+            Ok(net::interface::PollOutcome::Idle | net::interface::PollOutcome::Ignored) => {
+                match net::interface::neighbor_mac(PEER_IP) {
+                    Ok(Some(_)) => {
+                        resolved = true;
+                        break;
+                    }
+                    Ok(None) => core::hint::spin_loop(),
+                    Err(error) => {
+                        kwarn!("ARP neighbor lookup failed: {:?}", error);
+                        break;
+                    }
+                }
+            }
+            Ok(net::interface::PollOutcome::ArpReplied
+            | net::interface::PollOutcome::UdpQueued
+            | net::interface::PollOutcome::UdpDropped) => {}
+            Err(error) => {
+                kwarn!("Network interface poll failed during ARP: {:?}", error);
+                break;
+            }
+        }
+    }
+    if !resolved {
+        match net::interface::stats() {
+            Ok(stats) => kwarn!(
+                "ARP resolution failed (TX frames {}, RX frames {})",
+                stats.tx_frames,
+                stats.rx_frames
+            ),
+            Err(error) => kwarn!("ARP resolution failed; network stats unavailable: {:?}", error),
+        }
+        return;
+    }
+    let Some(peer_mac) = net::interface::neighbor_mac(PEER_IP).ok().flatten() else {
+        kwarn!("ARP peer address disappeared from the neighbor cache");
+        return;
+    };
+    kok!(
+        "ARP (peer resolved: {:02x}:{:02x}:{:02x}:{:02x}:{:02x}:{:02x})",
+        peer_mac[0], peer_mac[1], peer_mac[2], peer_mac[3], peer_mac[4], peer_mac[5]
+    );
+    let Some(tx_completed_before_probe) = drivers::virtio_net::completed_transmit_frames() else {
+        kwarn!("VirtIO TX completion counter unavailable");
+        return;
+    };
+
+    let request = b"flx-smoke-udp-ping-01";
+    for _ in 0..2 {
+        if let Err(error) = net::interface::send_udp(PEER_IP, 9000, 9001, request) {
+            kwarn!("VirtIO UDP send failed: {:?}", error);
+            return;
+        }
+    }
+    // QEMU's local TFTP service provides a deterministic UDP response for RX.
+    const TFTP_RRQ: &[u8] = b"\x00\x01flx-probe.bin\x00octet\x00";
+    if let Err(error) = net::interface::send_udp(PEER_IP, 9000, 69, TFTP_RRQ) {
+        kwarn!("VirtIO TFTP request send failed: {:?}", error);
+        return;
+    }
+    const TFTP_DATA: &[u8] = b"\x00\x03\x00\x01flx-qemu-rx-probe-v1";
+
+    let mut rx_verified = false;
+    let mut received = [0u8; 512];
+    for _ in 0..POLL_LIMIT {
+        match net::interface::poll() {
+            Ok(net::interface::PollOutcome::Idle | net::interface::PollOutcome::Ignored) => {
+                core::hint::spin_loop();
+            }
+            Ok(net::interface::PollOutcome::UdpQueued) => {
+                match net::interface::receive_udp(&mut received) {
+                    Ok(Some(datagram)) => {
+                        rx_verified = datagram.source_ip == PEER_IP
+                            && datagram.destination_port == 9000
+                            && &received[..datagram.payload_length] == TFTP_DATA;
+                    }
+                    Ok(None) => {}
+                    Err(error) => kwarn!("UDP queue read failed: {:?}", error),
+                }
+                if rx_verified {
+                    break;
+                }
+            }
+            Ok(net::interface::PollOutcome::ArpReplied
+            | net::interface::PollOutcome::UdpDropped) => {}
+            Err(error) => {
+                kwarn!("Network interface poll failed during UDP: {:?}", error);
+                break;
+            }
+        }
+    }
+    if rx_verified {
+        let tx_completed = drivers::virtio_net::completed_transmit_frames()
+            .unwrap_or(tx_completed_before_probe);
+        if tx_completed >= tx_completed_before_probe.saturating_add(3) {
+            kok!(
+                "VirtIO net (legacy PCI, TX 2 frames completed, MAC {:02x}:{:02x}:{:02x}:{:02x}:{:02x}:{:02x})",
+                mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]
+            );
+            kok!("VirtIO net (IPv4 UDP request/reply validated)");
+        } else {
+            kwarn!(
+                "VirtIO TX completion count incomplete (before {}, after {})",
+                tx_completed_before_probe,
+                tx_completed
+            );
+        }
+    } else {
+        match net::interface::stats() {
+            Ok(stats) => kwarn!(
+                "VirtIO UDP reply missing/mismatched (RX {}, UDP {}, dropped {})",
+                stats.rx_frames,
+                stats.udp_received,
+                stats.udp_dropped
+            ),
+            Err(error) => kwarn!("VirtIO UDP stats unavailable: {:?}", error),
+        }
+    }
+    received.fill(0);
+}
+
+#[cfg(target_arch = "x86_64")]
+fn network_secondary_instance_smoke() {
+    use drivers::virtio_net::VirtioNetId;
+    use net::interface::{self, InterfaceId, PollOutcome};
+    use net::stack::Ipv4Config;
+
+    const INSTANCE: VirtioNetId = VirtioNetId(1);
+    const IFACE: InterfaceId = InterfaceId(1);
+    const LOCAL_IP: [u8; 4] = [10, 0, 3, 15];
+    const PEER_IP: [u8; 4] = [10, 0, 3, 2];
+    const POLL_LIMIT: usize = 2_000_000;
+    const TFTP_RRQ: &[u8] = b"\x00\x01flx-probe.bin\x00octet\x00";
+    const TFTP_DATA: &[u8] = b"\x00\x03\x00\x01flx-qemu-rx-probe-v1";
+
+    let Some(mac) = drivers::virtio_net::mac_address_for(INSTANCE) else {
+        kwarn!("Second VirtIO net instance has no MAC address");
+        return;
+    };
+    if let Err(error) = interface::init_for(
+        IFACE,
+        mac,
+        Ipv4Config {
+            address: LOCAL_IP,
+            netmask: [255, 255, 255, 0],
+            gateway: PEER_IP,
+        },
+    ) {
+        kwarn!("Second IPv4 interface initialization failed: {:?}", error);
+        return;
+    }
+    let Some(before) = drivers::virtio_net::completed_transmit_frames_for(INSTANCE) else {
+        kwarn!("Second VirtIO net completion counter unavailable");
+        return;
+    };
+    if interface::send_udp_on(IFACE, PEER_IP, 9000, 69, TFTP_RRQ)
+        != Err(interface::InterfaceError::NeighborPending(PEER_IP))
+    {
+        kwarn!("Second IPv4 interface did not start ARP resolution");
+        return;
+    }
+    let mut resolved = false;
+    for _ in 0..POLL_LIMIT {
+        match interface::poll_for(IFACE) {
+            Ok(PollOutcome::Idle | PollOutcome::Ignored) => {
+                if interface::neighbor_mac_for(IFACE, PEER_IP).ok().flatten().is_some() {
+                    resolved = true;
+                    break;
+                }
+            }
+            Ok(_) => {}
+            Err(error) => {
+                kwarn!("Second IPv4 interface ARP poll failed: {:?}", error);
+                return;
+            }
+        }
+        core::hint::spin_loop();
+    }
+    if !resolved {
+        kwarn!("Second IPv4 interface ARP resolution timed out");
+        return;
+    }
+    if let Err(error) = interface::send_udp_on(IFACE, PEER_IP, 9000, 69, TFTP_RRQ) {
+        kwarn!("Second IPv4 interface TFTP request failed: {:?}", error);
+        return;
+    }
+    let mut response = [0u8; 512];
+    for _ in 0..POLL_LIMIT {
+        match interface::poll_for(IFACE) {
+            Ok(PollOutcome::UdpQueued) => {
+                if let Ok(Some(datagram)) = interface::receive_udp_from(IFACE, &mut response) {
+                    if datagram.source_ip == PEER_IP
+                        && datagram.destination_port == 9000
+                        && &response[..datagram.payload_length] == TFTP_DATA
+                        && drivers::virtio_net::completed_transmit_frames_for(INSTANCE)
+                            .is_some_and(|count| count >= before.saturating_add(2))
+                    {
+                        kok!("VirtIO net instances (2 isolated IPv4/UDP stacks validated)");
+                        return;
+                    }
+                }
+            }
+            Ok(PollOutcome::Idle | PollOutcome::Ignored) => {}
+            Ok(_) => {}
+            Err(error) => {
+                kwarn!("Second IPv4 interface UDP poll failed: {:?}", error);
+                return;
+            }
+        }
+        core::hint::spin_loop();
+    }
+    kwarn!("Second IPv4 interface UDP response or TX completion timed out");
+    response.fill(0);
 }

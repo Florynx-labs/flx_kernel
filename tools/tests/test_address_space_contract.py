@@ -48,8 +48,10 @@ class AddressSpaceContractTests(unittest.TestCase):
         self.assertIn("PagingError::UnalignedAddress", body)
 
     def test_user_data_and_code_have_distinct_wx_permissions(self):
-        self.assertIn("pub const USER_DATA: Self = Self { writable: true, user: true, no_execute: true };", PAGING)
-        self.assertIn("pub const USER_CODE: Self = Self { writable: false, user: true, no_execute: false };", PAGING)
+        self.assertIn("pub const USER_DATA: Self = Self {", PAGING)
+        self.assertIn("writable: true,\n        user: true,\n        no_execute: true,", PAGING)
+        self.assertIn("pub const USER_CODE: Self = Self {", PAGING)
+        self.assertIn("writable: false,\n        user: true,\n        no_execute: false,", PAGING)
         data = function_body(PAGING, "pub fn map_zeroed_user_page(&mut self, virtual_addr: u64)")
         code = function_body(PAGING, "pub fn map_zeroed_user_code_page(&mut self, virtual_addr: u64)")
         self.assertIn("PageFlags::USER_DATA", data)

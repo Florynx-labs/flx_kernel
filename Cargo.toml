@@ -10,7 +10,7 @@ members = [
 ]
 
 [workspace.package]
-version = "0.2.0"
+version = "0.3.0"
 edition = "2021"
 authors = ["Florynx Labs <dev@florynx.org>"]
 description = "Rust no_std kernel for FLX OS; currently an x86_64 UEFI prototype"

@@ -4,6 +4,8 @@
 //! using the bootloader crate, and launching QEMU with OVMF firmware.
 
 use anyhow::{bail, Context, Result};
+use std::fs::File;
+use std::io::{Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -80,6 +82,11 @@ fn main() -> Result<()> {
         return Ok(());
     }
 
+    let virtio_test_disk = create_virtio_test_disk(&root_dir, "flx-virtio-test-disk.img")?;
+    let virtio_test_disk_secondary =
+        create_virtio_test_disk(&root_dir, "flx-virtio-test-disk-secondary.img")?;
+    let tftp_root = create_tftp_test_file(&root_dir)?;
+
     // 5. Locate OVMF firmware (downloaded once and cached under target/ovmf).
     println!("[4/4] Locating OVMF UEFI firmware...");
     let prebuilt = ovmf_prebuilt::Prebuilt::fetch(
@@ -95,7 +102,6 @@ fn main() -> Result<()> {
     // 6. Locate QEMU binary
     let qemu_bin = find_qemu()?;
     println!("      Using QEMU: {}", qemu_bin.display());
-
     // 7. Launch QEMU
     println!("--------------------------------------------------");
     println!(" Launching QEMU with UEFI (OVMF)...");
@@ -114,6 +120,39 @@ fn main() -> Result<()> {
         .arg(format!("format=raw,file={}", uefi_image.display()))
         .arg("-serial")
         .arg("stdio")
+        // Exercise the first PCI device driver on every standard QEMU run.
+        .arg("-device")
+        .arg("virtio-rng-pci,disable-modern=on")
+        .arg("-device")
+        .arg("virtio-rng-pci,disable-modern=on")
+        .arg("-netdev")
+        .arg(format!(
+            "user,id=flxnet,net=10.0.2.0/24,host=10.0.2.2,tftp={}",
+            tftp_root.display()
+        ))
+        .arg("-device")
+        .arg("virtio-net-pci,netdev=flxnet,disable-modern=on,mac=52:54:00:12:34:56")
+        .arg("-netdev")
+        .arg(format!(
+            "user,id=flxnet2,net=10.0.3.0/24,host=10.0.3.2,tftp={}",
+            tftp_root.display()
+        ))
+        .arg("-device")
+        .arg("virtio-net-pci,netdev=flxnet2,disable-modern=on,mac=52:54:00:12:34:57")
+        .arg("-drive")
+        .arg(format!(
+            "if=none,id=flxblk,format=raw,readonly=on,file={}",
+            virtio_test_disk.display()
+        ))
+        .arg("-device")
+        .arg("virtio-blk-pci,drive=flxblk,disable-modern=on")
+        .arg("-drive")
+        .arg(format!(
+            "if=none,id=flxblk2,format=raw,readonly=on,file={}",
+            virtio_test_disk_secondary.display()
+        ))
+        .arg("-device")
+        .arg("virtio-blk-pci,drive=flxblk2,disable-modern=on")
         .arg("-m")
         .arg("512M");
 
@@ -129,6 +168,87 @@ fn main() -> Result<()> {
     println!("QEMU exited with status: {}", qemu_status);
 
     Ok(())
+}
+
+fn create_tftp_test_file(root_dir: &Path) -> Result<PathBuf> {
+    let tftp_root = root_dir.join("target").join("flx-tftp");
+    std::fs::create_dir_all(&tftp_root)
+        .with_context(|| format!("Failed to create TFTP fixture directory at {}", tftp_root.display()))?;
+    std::fs::write(tftp_root.join("flx-probe.bin"), b"flx-qemu-rx-probe-v1")
+        .context("Failed to write deterministic QEMU TFTP fixture")?;
+    Ok(tftp_root)
+}
+
+fn create_virtio_test_disk(root_dir: &Path, file_name: &str) -> Result<PathBuf> {
+    let path = root_dir.join("target").join(file_name);
+    let mut file = File::create(&path)
+        .with_context(|| format!("Failed to create VirtIO block test disk at {}", path.display()))?;
+    const PARTITION_START: u64 = 2048;
+    const VOLUME_SECTORS: u64 = 8192;
+    const TOTAL_SECTORS: u64 = PARTITION_START + VOLUME_SECTORS;
+    file.set_len(TOTAL_SECTORS * 512)
+        .context("Failed to size VirtIO FAT16 test disk")?;
+
+    let mut mbr = [0u8; 512];
+    mbr[446 + 4] = 0x06; // primary FAT16 partition
+    mbr[446 + 8..446 + 12].copy_from_slice(&(PARTITION_START as u32).to_le_bytes());
+    mbr[446 + 12..446 + 16].copy_from_slice(&(VOLUME_SECTORS as u32).to_le_bytes());
+    mbr[510..512].copy_from_slice(&[0x55, 0xaa]);
+    write_test_sector(&mut file, 0, &mbr)?;
+
+    let mut boot = [0u8; 512];
+    boot[0..3].copy_from_slice(&[0xeb, 0x3c, 0x90]);
+    boot[3..11].copy_from_slice(b"FLORYNX ");
+    boot[11..13].copy_from_slice(&512u16.to_le_bytes());
+    boot[13] = 1; // one sector per cluster
+    boot[14..16].copy_from_slice(&1u16.to_le_bytes()); // reserved sectors
+    boot[16] = 2; // FAT copies
+    boot[17..19].copy_from_slice(&512u16.to_le_bytes()); // root entries
+    boot[19..21].copy_from_slice(&(VOLUME_SECTORS as u16).to_le_bytes());
+    boot[21] = 0xf8;
+    boot[22..24].copy_from_slice(&32u16.to_le_bytes()); // sectors per FAT
+    boot[24..26].copy_from_slice(&63u16.to_le_bytes());
+    boot[26..28].copy_from_slice(&255u16.to_le_bytes());
+    boot[38] = 0x29; // extended boot signature
+    boot[39..43].copy_from_slice(&0x464c_5801u32.to_le_bytes());
+    boot[43..54].copy_from_slice(b"FLX TEST   ");
+    boot[54..62].copy_from_slice(b"FAT16   ");
+    boot[510..512].copy_from_slice(&[0x55, 0xaa]);
+    write_test_sector(&mut file, PARTITION_START, &boot)?;
+
+    let mut fat = [0u8; 512];
+    fat[..8].copy_from_slice(&[0xf8, 0xff, 0xff, 0xff, 3, 0, 0xff, 0xff]);
+    write_test_sector(&mut file, PARTITION_START + 1, &fat)?;
+    write_test_sector(&mut file, PARTITION_START + 33, &fat)?;
+
+    let mut contents = [0u8; 700];
+    let greeting = b"FLX FAT16 says hello from QEMU.\n";
+    contents[..greeting.len()].copy_from_slice(greeting);
+    for (index, byte) in contents[greeting.len()..].iter_mut().enumerate() {
+        *byte = b'A' + (index % 26) as u8;
+    }
+    let mut root = [0u8; 512];
+    root[..11].copy_from_slice(b"HELLO   TXT");
+    root[11] = 0x20; // archive file
+    root[26..28].copy_from_slice(&2u16.to_le_bytes());
+    root[28..32].copy_from_slice(&(contents.len() as u32).to_le_bytes());
+    write_test_sector(&mut file, PARTITION_START + 65, &root)?;
+
+    let mut first_cluster = [0u8; 512];
+    first_cluster.copy_from_slice(&contents[..512]);
+    write_test_sector(&mut file, PARTITION_START + 97, &first_cluster)?;
+    let mut second_cluster = [0u8; 512];
+    second_cluster[..contents.len() - 512].copy_from_slice(&contents[512..]);
+    write_test_sector(&mut file, PARTITION_START + 98, &second_cluster)?;
+    file.flush().context("Failed to flush VirtIO block test disk")?;
+    Ok(path)
+}
+
+fn write_test_sector(file: &mut File, sector: u64, bytes: &[u8; 512]) -> Result<()> {
+    file.seek(SeekFrom::Start(sector * 512))
+        .context("Failed to seek in VirtIO FAT16 test disk")?;
+    file.write_all(bytes)
+        .with_context(|| format!("Failed to write test sector {}", sector))
 }
 
 fn find_qemu() -> Result<PathBuf> {

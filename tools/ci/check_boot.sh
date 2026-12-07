@@ -1,15 +1,23 @@
 #!/usr/bin/env bash
 # Boots FLX Kernel headless under QEMU/OVMF and validates the serial log.
-# Usage: tools/ci/check_boot.sh [timeout_seconds]
+# Usage: tools/ci/check_boot.sh [timeout_seconds] [x2apic|pic-fallback]
 set -uo pipefail
 
 TIMEOUT="${1:-90}"
-LOG_RAW="boot-serial.raw.log"
-LOG="boot-serial.log"
+PROFILE="${2:-x2apic}"
+if [ "${PROFILE}" = "pic-fallback" ]; then
+  QEMU_CPU="qemu64"
+  LOG_SUFFIX="-fallback"
+else
+  QEMU_CPU="qemu64,+x2apic"
+  LOG_SUFFIX=""
+fi
+LOG_RAW="boot-serial${LOG_SUFFIX}.raw.log"
+LOG="boot-serial${LOG_SUFFIX}.log"
 
 # The runner builds the kernel, creates the UEFI image and launches QEMU (serial on stdout).
 # -no-reboot: a triple fault makes QEMU exit instead of looping forever.
-timeout --signal=TERM --kill-after=5s "${TIMEOUT}" cargo run --package flx-runner -- -display none -no-reboot > "${LOG_RAW}" 2>&1
+timeout --signal=TERM --kill-after=5s "${TIMEOUT}" cargo run --package flx-runner -- -cpu "${QEMU_CPU}" -display none -no-reboot > "${LOG_RAW}" 2>&1
 status=$?
 
 # Strip ANSI color codes and carriage returns for stable matching.
@@ -46,8 +54,31 @@ require "[OK   ] Frame allocator ("
 require "[OK   ] Frame allocator self-test"
 require "[OK   ] Heap growth ("
 require "[OK   ] Heap growth self-test ("
+require "[OK   ] ACPI MADT ("
+require "[OK   ] IO-APIC MMIO probe ("
+require "[OK   ] PCI inventory ("
+require "[OK   ] PCI BAR decode ("
+require "[OK   ] PCI display inventory ("
+if [ "${PROFILE}" = "pic-fallback" ]; then
+  require "[WARN ] Local APIC x2APIC unavailable: Unsupported; retaining PIC"
+else
+  require "[OK   ] Local APIC (x2APIC MSR interface enabled; legacy IRQs use PIC fallback until routed)"
+  require "[OK   ] Local APIC self-IPI dispatch and EOI validated"
+  require "[OK   ] Local APIC timer (calibrated "
+  require "[OK   ] PIT IRQ routed via IO-APIC (GSI "
+  require "[OK   ] PS/2 keyboard IRQ routed via IO-APIC (GSI "
+  require "[OK   ] PS/2 mouse IRQ routed via IO-APIC (GSI "
+fi
+require "[OK   ] VirtIO RNG (legacy PCI, 64-byte probe + 16-byte read)"
+require "[OK   ] VirtIO net (legacy PCI, TX 2 frames completed, MAC "
+require "[OK   ] ARP (peer resolved: "
+require "[OK   ] VirtIO net (IPv4 UDP request/reply validated)"
+require "[OK   ] VirtIO net instances (2 isolated IPv4/UDP stacks validated)"
+require "[OK   ] VirtIO block (read-only MBR window verified / 10240 sectors)"
+require "[OK   ] FAT16 read-only (HELLO.TXT, 700 bytes across two clusters)"
 require "[OK   ] Timer IRQ"
 require "[OK   ] Keyboard IRQ"
+require "[OK   ] PS/2 mouse (IRQ12, bounded packet queue ready)"
 require "[OK   ] Paging (active CR3"
 require "[OK   ] PIT scheduler armed (boot + two kernel workers with guarded stacks)"
 require "[TASK] worker-1 FPU state survived preemption"
@@ -57,6 +88,7 @@ require "[OK   ] Reaped context slot reused for a new task"
 require "[TASK] replacement worker started in a reaped context slot"
 require "[PERF] PIT task-switch dispatch:"
 require "[OK   ] Timer preemption round trip and FPU state passed"
+require "[PERF] boot-to-idle: "
 require "[OK] Kernel initialized."
 
 forbid "FLX KERNEL PANIC"
