@@ -173,8 +173,8 @@ This document is an architecture direction and port plan, not a claim that the l
 
 ## Remaining integration blockers (not hidden)
 
-- The production `kernel/src/main.rs` entry and bootloader handoff remain x86_64/bootloader_api-specific. The current AArch64 UEFI job is still a first-stage architecture smoke image, not a full FLX userspace-capable kernel boot.
-- The common bitmap frame allocator and current x86 four-level page-table editor are not yet replaced by a shared allocator plus an AArch64 page-table tree. The new AArch64 MMU module supplies regime/ASID/TLB primitives, not a complete page-table allocator/walker.
+- The production `kernel/src/main.rs` entry and bootloader handoff remain x86_64/bootloader_api-specific. The current AArch64 UEFI job is still a first-stage architecture smoke image, not a full FLX userspace-capable kernel boot. Latest first-stage QEMU boot and compile checks pass, but they do not validate production kernel initialization.
+- A FLX-owned AArch64 4-level TTBR0 page-table tree now supports 4 KiB map/translate/unmap, intermediate-table reclamation and W^X checks. It is not yet initialized from the production firmware memory map or wired into process/address-space lifecycle; TTBR1 kernel-map construction and production direct-map setup remain release blockers. The existing common bitmap frame allocator is still in place; buddy/slab policy migration has not been completed or benchmarked.
 - The new context and FP/SIMD routines are not yet wired into a production SMP scheduler. FP access must be enabled and user FP ownership/migration coordinated before use.
 - GICv2 is a register backend accepting mapped bases; DTB `reg` parsing and automatic controller selection are not yet wired. Existing GICv3 bring-up remains QEMU-virt-specific.
 - PSCI conduit selection is wired to the validated DTB API; secondary-CPU startup still needs boot stacks, per-CPU data, cache maintenance and scheduler rendezvous.
