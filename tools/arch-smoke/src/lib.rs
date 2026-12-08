@@ -41,3 +41,11 @@ pub mod context;
 pub mod fpu;
 #[path = "../../../kernel/src/arch/aarch64/psci.rs"]
 pub mod psci;
+
+#[path = "../../../kernel/src/boot/dtb.rs"]
+pub mod dtb;
+pub mod boot {
+    pub use crate::dtb;
+}
+#[path = "../../../kernel/src/arch/aarch64/gicv2.rs"]
+pub mod gicv2;
