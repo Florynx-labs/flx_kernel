@@ -27,6 +27,16 @@ FLX already has architecture contracts in kernel/src/arch/interface.rs, target s
 | kernel/src/sched/* | Common scheduler policy | Evaluate per-CPU run queues, vruntime and work stealing; keep context switching in architecture backends. |
 | kernel/src/sync/* | Common synchronization | Port only after lock ordering, IRQ masking and memory-ordering contracts are reviewed. |
 
+## Implemented on this branch
+
+- `cpu_ext.rs`: IRQ save/restore, TPIDR_EL1, DIT/PAN feature probes, cache-line query, barriers and WFI.
+- `mmu.rs`: physical-address/ASID feature detection, 4 KiB/48-bit TCR and MAIR setup, TTBR root install, WXN enablement, local TLBI and ASID allocation/release. 52-bit LPA2 is explicitly rejected until its descriptor format is implemented.
+- `context.rs`: AAPCS64 callee-saved context switch and new-thread trampoline.
+- `fpu.rs`: FP/ASIMD feature gate, CPACR_EL1 access enablement and 528-byte V-register/FPCR/FPSR save/restore. Scheduler integration and soft-float enforcement remain required.
+- `psci.rs`: HVC/SMC conduit discovery from validated DTB properties, PSCI version and CPU_ON/system power calls.
+- `gicv2.rs`: mapped-base GICv2 distributor/CPU-interface operations.
+- Existing `gic.rs` remains the QEMU virt GICv3 bring-up path; it still assumes fixed QEMU virt MMIO bases and is not yet a generic DTB-driven GICv3 implementation.
+
 ## Integration order
 
 1. Establish reproducible AArch64 cross-compilation and QEMU boot CI.
