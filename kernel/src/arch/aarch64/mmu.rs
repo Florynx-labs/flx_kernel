@@ -40,7 +40,8 @@ pub fn physical_address_bits() -> Result<u8, MmuError> {
         3 => Ok(42),
         4 => Ok(44),
         5 => Ok(48),
-        6 => Ok(52),
+        // 52-bit output addresses require LPA2 descriptor and TCR.DS handling, not yet enabled.
+        6 => Err(MmuError::UnsupportedPhysicalAddressSize(52)),
         other => Err(MmuError::UnsupportedPhysicalAddressSize(other)),
     }
 }
@@ -114,7 +115,7 @@ pub unsafe fn enable_mmu_and_caches() {
     // SAFETY: SCTLR_EL1 is accessible at EL1; preserve implementation-defined and RES1 bits.
     unsafe {
         asm!("mrs {v}, sctlr_el1", v = out(reg) sctlr, options(nomem, nostack, preserves_flags));
-        let enabled = sctlr | 1 | (1 << 2) | (1 << 12); // M, C, I
+        let enabled = sctlr | 1 | (1 << 2) | (1 << 12) | (1 << 19); // M, C, I, WXN
         asm!("msr sctlr_el1, {v}", "isb", v = in(reg) enabled, options(nostack, preserves_flags));
     }
 }
