@@ -13,6 +13,11 @@
 | FLX Kernel path | Upstream path | Status |
 |---|---|---|
 | kernel/src/arch/aarch64/cpu_ext.rs | kernel/src/arch/aarch64/cpu.rs | Adapted IRQ save/restore, TPIDR_EL1, DIT/PAN probes, cache-line query and barriers. |
+| kernel/src/arch/aarch64/mmu.rs | kernel/src/arch/aarch64/mmu.rs | Adapted translation regime setup, ASID allocator, and TLB invalidation primitives; 52-bit LPA2 deliberately rejected. |
+| kernel/src/arch/aarch64/context.rs | kernel/src/arch/aarch64/context.rs | Adapted AAPCS64 callee-saved context switch and initial thread trampoline. |
+| kernel/src/arch/aarch64/fpu.rs | kernel/src/arch/aarch64/fpu.rs | Adapted FP/SIMD register save/restore with explicit feature/access enablement. |
+| kernel/src/arch/aarch64/psci.rs | kernel/src/arch/aarch64/psci.rs | Adapted PSCI version, CPU_ON, system off/reset, and DTB conduit selection. |
+| kernel/src/arch/aarch64/gicv2.rs | kernel/src/arch/aarch64/gic/v2.rs | Adapted DTB-addressed GICv2 distributor and CPU interface operations. |
 
 ### Porting rules
 
