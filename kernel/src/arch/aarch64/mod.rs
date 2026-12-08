@@ -1,4 +1,8 @@
-//! AArch64 (ARM64) low-level CPU primitives.
+//! AArch64 (ARM64) architecture backend.
+//!
+//! The backend contains CPU, MMU, exception, timer, interrupt-controller, context-switch,
+//! FP/SIMD and PSCI primitives. The full production kernel entry/allocator/scheduler boot path
+//! is not yet enabled for AArch64; the UEFI target currently validates the first-stage path.
 //!
 //! This module is deliberately independent of x86-specific descriptors and port I/O.
 //! It is the first step toward a multi-architecture kernel; the current UEFI boot path and
