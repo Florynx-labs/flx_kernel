@@ -493,14 +493,21 @@ impl PageTable {
     /// # Safety
     /// This table must map the executing code, stack and required kernel data. The caller must
     /// ensure the TTBR1 mapping is valid and coordinate TLB shootdowns across all CPUs.
-    pub unsafe fn activate(&self) -> Result<(), PageTableError> {
-        let ttbr1: u64;
-        // SAFETY: TTBR1_EL1 is readable by privileged EL1 kernel code.
-        unsafe { asm!("mrs {v}, ttbr1_el1", v = out(reg) ttbr1, options(nomem, nostack, preserves_flags)); }
+    pub unsafe fn activate(&self) {
         let ttbr0 = ((self.asid as u64) << 48) | self.root_phys;
-        unsafe { invalidate_asid(self.asid); }
-        unsafe { install_roots(ttbr0, ttbr1) }
-            .map_err(PageTableError::Mmu)
+        // Invalidate stale translations before reusing this ASID, then switch only TTBR0.
+        // MAIR/TCR/TTBR1 are global kernel translation-regime state and must not be rewritten
+        // on every process switch.
+        unsafe {
+            invalidate_asid(self.asid);
+            asm!(
+                "dsb ishst",
+                "msr ttbr0_el1, {root}",
+                "isb",
+                root = in(reg) ttbr0,
+                options(nostack, preserves_flags)
+            );
+        }
     }
 
     /// Destroy all owned translation-table pages. Leaf frames remain caller-owned.
