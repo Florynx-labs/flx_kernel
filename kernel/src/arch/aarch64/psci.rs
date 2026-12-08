@@ -51,6 +51,14 @@ pub fn init_from_method(method: &[u8]) -> bool {
     selected != NONE
 }
 
+/// Discover the PSCI conduit from a validated DTB compatible node.
+pub fn init_from_dtb(tree: &crate::boot::dtb::DeviceTree<'_>) -> bool {
+    let method = tree.compatible_property("arm,psci-1.0", "method")
+        .or_else(|| tree.compatible_property("arm,psci-0.2", "method"))
+        .or_else(|| tree.compatible_property("arm,psci", "method"));
+    method.is_some_and(init_from_method)
+}
+
 pub fn conduit_name() -> &'static str {
     match CONDUIT.load(Ordering::Acquire) { HVC => "hvc", SMC => "smc", _ => "none" }
 }
