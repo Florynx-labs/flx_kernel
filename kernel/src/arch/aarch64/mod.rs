@@ -13,6 +13,8 @@ pub mod exceptions;
 pub mod gic;
 #[cfg(target_arch = "aarch64")]
 pub mod timer;
+#[cfg(target_arch = "aarch64")]
+pub mod cpu_ext;
 
 /// Waits for an interrupt/event forever.
 #[cfg(target_arch = "aarch64")]
