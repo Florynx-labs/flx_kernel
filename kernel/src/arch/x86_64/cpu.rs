@@ -296,7 +296,7 @@ impl CpuFeatures {
             && leaf1.ecx & (1 << 28) != 0
             && xcr0 & 0b110 == 0b110;
         let avx512_state_enabled = avx_state_enabled
-            && xcr0 & 0b1110_0110 == 0b1110_0110
+            && xcr0 & 0b1110_0111 == 0b1110_0111
             && basic_max >= 7
             && __cpuid_count(7, 0).ebx & (1 << 16) != 0;
         Self {
