@@ -49,3 +49,13 @@ pub mod boot {
 }
 #[path = "../../../kernel/src/arch/aarch64/gicv2.rs"]
 pub mod gicv2;
+
+pub mod sync {
+    pub use crate::spinlock::Spinlock;
+}
+pub mod mm {
+    #[path = "../../../../kernel/src/mm/mapper.rs"]
+    pub mod mapper;
+    #[path = "../../../../kernel/src/mm/frame.rs"]
+    pub mod frame;
+}
