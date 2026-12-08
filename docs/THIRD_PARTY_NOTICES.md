@@ -19,7 +19,11 @@
 | kernel/src/arch/aarch64/psci.rs | kernel/src/arch/aarch64/psci.rs | Adapted PSCI version, CPU_ON, system off/reset, and DTB conduit selection. |
 | kernel/src/arch/aarch64/gicv2.rs | kernel/src/arch/aarch64/gic/v2.rs | Adapted DTB-addressed GICv2 distributor and CPU interface operations. |
 
-### Porting rules
+### Additional FLX-owned work on this branch
+
+- `kernel/src/arch/x86_64/cpu.rs`: FLX-owned CPUID/XCR0 feature enumeration; not copied from vibeOS.
+
+## Porting rules
 
 1. Preserve the upstream MIT copyright and permission notice when copying or materially adapting source.
 2. Record the exact upstream commit and source path for every imported file.
