@@ -293,6 +293,7 @@ impl PageTable {
 
     fn leaf_descriptor(flags: PageFlags) -> Result<u64, PageTableError> {
         if flags.device && flags.executable { return Err(PageTableError::DeviceExecutable); }
+        if flags.device && flags.user { return Err(PageTableError::InvalidFlags); }
         let attr_index = if flags.device { 0 } else { 1 };
         let mut descriptor = DESC_VALID | DESC_TABLE_OR_PAGE
             | ((attr_index as u64) << ATTR_INDEX_SHIFT)
@@ -330,7 +331,6 @@ impl PageTable {
             return Err(PageTableError::PhysicalAddressOutOfRange);
         }
         if flags.writable && flags.executable { return Err(PageTableError::WritableExecutable); }
-        if !flags.writable && !flags.executable { return Err(PageTableError::InvalidFlags); }
         let leaf_bits = Self::leaf_descriptor(flags)?;
         let mut current_table = self.root_phys;
         let mut created: [(u64, usize, u64); 3] = [(0, 0, 0); 3];
@@ -498,6 +498,7 @@ impl PageTable {
         // SAFETY: TTBR1_EL1 is readable by privileged EL1 kernel code.
         unsafe { asm!("mrs {v}, ttbr1_el1", v = out(reg) ttbr1, options(nomem, nostack, preserves_flags)); }
         let ttbr0 = ((self.asid as u64) << 48) | self.root_phys;
+        unsafe { invalidate_asid(self.asid); }
         unsafe { install_roots(ttbr0, ttbr1) }
             .map_err(PageTableError::Mmu)
     }
