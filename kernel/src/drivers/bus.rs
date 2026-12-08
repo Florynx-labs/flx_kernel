@@ -20,7 +20,7 @@ pub struct DeviceIdentity<'a> {
     pub compatible: Option<&'a str>,
 }
 
-impl DeviceIdentity<'_> {
+impl<'a> DeviceIdentity<'a> {
     pub const fn pci(vendor_id: u16, device_id: u16, class_code: u8, subclass: u8) -> Self {
         Self {
             bus: DeviceBus::Pci,
@@ -32,7 +32,7 @@ impl DeviceIdentity<'_> {
         }
     }
 
-    pub const fn device_tree(compatible: &str) -> Self {
+    pub const fn device_tree(compatible: &'a str) -> Self {
         Self {
             bus: DeviceBus::DeviceTree,
             vendor_id: None,
