@@ -15,6 +15,14 @@ pub mod gic;
 pub mod timer;
 #[cfg(target_arch = "aarch64")]
 pub mod cpu_ext;
+#[cfg(target_arch = "aarch64")]
+pub mod mmu;
+#[cfg(target_arch = "aarch64")]
+pub mod context;
+#[cfg(target_arch = "aarch64")]
+pub mod fpu;
+#[cfg(target_arch = "aarch64")]
+pub mod psci;
 
 /// Waits for an interrupt/event forever.
 #[cfg(target_arch = "aarch64")]
