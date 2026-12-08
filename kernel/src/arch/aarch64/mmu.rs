@@ -379,7 +379,13 @@ impl PageTable {
             }
         }
 
-        let leaf_table = self.table_pointer(current_table)?;
+        let leaf_table = match self.table_pointer(current_table) {
+            Ok(pointer) => pointer,
+            Err(error) => {
+                self.rollback_created_tables(&created, created_count);
+                return Err(error);
+            }
+        };
         let leaf_slot = Self::index(virtual_address, 3);
         // SAFETY: leaf_table is the owned final-level table.
         let existing = unsafe { core::ptr::read_volatile(leaf_table.add(leaf_slot)) };
@@ -492,7 +498,7 @@ impl PageTable {
         // SAFETY: TTBR1_EL1 is readable by privileged EL1 kernel code.
         unsafe { asm!("mrs {v}, ttbr1_el1", v = out(reg) ttbr1, options(nomem, nostack, preserves_flags)); }
         let ttbr0 = ((self.asid as u64) << 48) | self.root_phys;
-        unsafe { install_roots(ttbr0, ttbr1 & OUTPUT_ADDRESS_MASK) }
+        unsafe { install_roots(ttbr0, ttbr1) }
             .map_err(PageTableError::Mmu)
     }
 
