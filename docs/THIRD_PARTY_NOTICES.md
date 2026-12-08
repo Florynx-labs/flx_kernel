@@ -17,7 +17,7 @@
 | kernel/src/arch/aarch64/context.rs | kernel/src/arch/aarch64/context.rs | Adapted AAPCS64 callee-saved context switch and initial thread trampoline. |
 | kernel/src/arch/aarch64/fpu.rs | kernel/src/arch/aarch64/fpu.rs | Adapted FP/SIMD register save/restore with explicit feature/access enablement. |
 | kernel/src/arch/aarch64/psci.rs | kernel/src/arch/aarch64/psci.rs | Adapted PSCI version, CPU_ON, system off/reset, and DTB conduit selection. |
-| kernel/src/arch/aarch64/gicv2.rs | kernel/src/arch/aarch64/gic/v2.rs | Adapted DTB-addressed GICv2 distributor and CPU interface operations. |
+| kernel/src/arch/aarch64/gicv2.rs | kernel/src/arch/aarch64/gic/v2.rs | Adapted mapped-base GICv2 distributor and CPU interface operations. |
 
 ### Additional FLX-owned work on this branch
 
