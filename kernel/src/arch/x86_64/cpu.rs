@@ -250,3 +250,75 @@ impl crate::arch::interface::CpuArchitecture for X86_64 {
         }
     }
 }
+
+
+/// Architectural capabilities enumerated without enabling optional state.
+///
+/// AVX/AVX-512 are reported only when both the CPU and OS-enabled XCR0 state support them.
+/// FLX's current task switcher remains FXSAVE-only and must not execute AVX-family code until
+/// an XSAVE/XRSTOR context implementation is integrated.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CpuFeatures {
+    pub apic: bool,
+    pub x2apic: bool,
+    pub fxsr: bool,
+    pub sse2: bool,
+    pub xsave: bool,
+    pub avx_state_enabled: bool,
+    pub avx512_state_enabled: bool,
+    pub nx: bool,
+    pub invariant_tsc: bool,
+    pub physical_address_bits: u8,
+    pub virtual_address_bits: u8,
+}
+
+impl CpuFeatures {
+    /// Detect CPU and OS-managed execution-state capabilities.
+    pub fn detect() -> Self {
+        let basic_max = __cpuid(0).eax;
+        let leaf1 = if basic_max >= 1 { __cpuid(1) } else { core::arch::x86_64::CpuidResult { eax: 0, ebx: 0, ecx: 0, edx: 0 } };
+        let ext_max = __cpuid(0x8000_0000).eax;
+        let ext1 = if ext_max >= 0x8000_0001 {
+            __cpuid(0x8000_0001)
+        } else {
+            core::arch::x86_64::CpuidResult { eax: 0, ebx: 0, ecx: 0, edx: 0 }
+        };
+        let ext7 = if ext_max >= 0x8000_0007 {
+            __cpuid(0x8000_0007)
+        } else {
+            core::arch::x86_64::CpuidResult { eax: 0, ebx: 0, ecx: 0, edx: 0 }
+        };
+        let addr = if ext_max >= 0x8000_0008 {
+            __cpuid(0x8000_0008).eax
+        } else { 0 };
+        let osxsave = leaf1.ecx & (1 << 27) != 0;
+        let xsave = leaf1.ecx & (1 << 26) != 0;
+        let xcr0 = if osxsave {
+            let low: u32;
+            let high: u32;
+            // SAFETY: XGETBV is executed only when CPUID reports OSXSAVE.
+            unsafe { core::arch::asm!("xgetbv", in("ecx") 0u32, out("eax") low, out("edx") high, options(nomem, nostack, preserves_flags)); }
+            ((high as u64) << 32) | low as u64
+        } else { 0 };
+        let avx_state_enabled = xsave && osxsave
+            && leaf1.ecx & (1 << 28) != 0
+            && xcr0 & 0b110 == 0b110;
+        let avx512_state_enabled = avx_state_enabled
+            && xcr0 & 0b1110_0110 == 0b1110_0110
+            && basic_max >= 7
+            && __cpuid_count(7, 0).ebx & (1 << 16) != 0;
+        Self {
+            apic: leaf1.edx & (1 << 9) != 0,
+            x2apic: leaf1.ecx & (1 << 21) != 0,
+            fxsr: leaf1.edx & (1 << 24) != 0,
+            sse2: leaf1.edx & (1 << 26) != 0,
+            xsave,
+            avx_state_enabled,
+            avx512_state_enabled,
+            nx: ext1.edx & (1 << 20) != 0,
+            invariant_tsc: ext7.edx & (1 << 8) != 0,
+            physical_address_bits: (addr & 0xff) as u8,
+            virtual_address_bits: ((addr >> 8) & 0xff) as u8,
+        }
+    }
+}
