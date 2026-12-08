@@ -1,10 +1,15 @@
 //! Host harness module exposing production memory-management modules.
-pub mod elf { include!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../kernel/src/mm/elf.rs")); }
+#[path = "../../../../kernel/src/mm/elf.rs"]
+pub mod elf;
 
-pub mod elf_loader { include!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../kernel/src/mm/elf_loader.rs")); }
+#[path = "../../../../kernel/src/mm/elf_loader.rs"]
+pub mod elf_loader;
 
-pub mod mapper { include!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../kernel/src/mm/mapper.rs")); }
+#[path = "../../../../kernel/src/mm/mapper.rs"]
+pub mod mapper;
 
-pub mod frame { include!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../kernel/src/mm/frame.rs")); }
+#[path = "../../../../kernel/src/mm/frame.rs"]
+pub mod frame;
 
-pub mod paging { include!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../kernel/src/mm/paging.rs")); }
+#[path = "../../../../kernel/src/mm/paging.rs"]
+pub mod paging;
