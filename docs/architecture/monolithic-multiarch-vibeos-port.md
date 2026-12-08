@@ -163,3 +163,20 @@ Kernel-space drivers remain appropriate for early boot, interrupt-critical paths
 7. Bring RISC-V to the same contracts after its current boot/CI path is reliable.
 
 This document is an architecture direction and port plan, not a claim that the listed features are already implemented.
+
+
+## Implementation progress (same branch)
+
+- The first adapted AArch64 CPU primitives, MMU regime/ASID/TLB controls, AAPCS64 context switch, FP/SIMD state support, PSCI calls and a mapped-base GICv2 driver are now present.
+- The AArch64 compile-smoke target imports the production source files directly so the cross-check compiles the actual modules.
+- x86_64 now exposes CPUID/XCR0 capability reporting, including physical/virtual address widths, NX, APIC/x2APIC, invariant TSC and OS-enabled AVX/AVX-512 state. This is detection only; the existing FXSAVE-only scheduler still rejects AVX/AMX builds.
+
+## Remaining integration blockers (not hidden)
+
+- The production `kernel/src/main.rs` entry and bootloader handoff remain x86_64/bootloader_api-specific. The current AArch64 UEFI job is still a first-stage architecture smoke image, not a full FLX userspace-capable kernel boot.
+- The common bitmap frame allocator and current x86 four-level page-table editor are not yet replaced by a shared allocator plus an AArch64 page-table tree. The new AArch64 MMU module supplies regime/ASID/TLB primitives, not a complete page-table allocator/walker.
+- The new context and FP/SIMD routines are not yet wired into a production SMP scheduler. FP access must be enabled and user FP ownership/migration coordinated before use.
+- GICv2 is a register backend accepting mapped bases; DTB `reg` parsing and automatic controller selection are not yet wired. Existing GICv3 bring-up remains QEMU-virt-specific.
+- PSCI conduit selection is wired to the validated DTB API; secondary-CPU startup still needs boot stacks, per-CPU data, cache maintenance and scheduler rendezvous.
+
+These are explicit release gates. Do not label ARM64 hardware support complete until the production entry, page-table implementation, SMP path and full QEMU boot test pass.
