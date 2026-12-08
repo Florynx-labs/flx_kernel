@@ -39,9 +39,11 @@ pub mod boot {
 pub mod sync {
     pub use crate::spinlock::Spinlock;
 }
+#[path = "../../../kernel/src/mm/mapper.rs"]
+pub mod mapper;
+#[path = "../../../kernel/src/mm/frame.rs"]
+pub mod frame;
+
 pub mod mm {
-    #[path = "../../../../kernel/src/mm/mapper.rs"]
-    pub mod mapper;
-    #[path = "../../../../kernel/src/mm/frame.rs"]
-    pub mod frame;
+    pub use crate::{frame, mapper};
 }
