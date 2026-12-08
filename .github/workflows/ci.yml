@@ -24,6 +24,7 @@ jobs:
           rustup target add aarch64-unknown-none
 
       - name: Run host memory benchmark (informational; no performance threshold)
+        continue-on-error: true
         env:
           FLX_BENCH_COMMIT: ${{ github.event.pull_request.head.sha || github.sha }}
           FLX_BENCH_OUTPUT_DIR: ${{ runner.temp }}/flx-bench
