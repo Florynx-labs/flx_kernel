@@ -93,8 +93,7 @@ pub mod sync {
 
 pub mod drivers {
     pub use crate::pci;
-    #[path = "../../../../kernel/src/drivers/ps2_mouse.rs"]
-    pub mod ps2_mouse;
+    pub mod ps2_mouse { include!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../kernel/src/drivers/ps2_mouse.rs")); }
 
     pub mod pic {
         pub fn unmask(_irq: u8) {}
@@ -105,10 +104,8 @@ pub mod drivers {
     pub mod local_apic {
         pub fn end_of_interrupt() {}
     }
-    #[path = "../../../../kernel/src/drivers/registry.rs"]
-    pub mod registry;
-    #[path = "../../../../kernel/src/drivers/virtio_queue.rs"]
-    pub mod virtio_queue;
+    pub mod registry { include!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../kernel/src/drivers/registry.rs")); }
+    pub mod virtio_queue { include!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../kernel/src/drivers/virtio_queue.rs")); }
 
     pub mod virtio_block {
         use std::cell::RefCell;
@@ -190,11 +187,9 @@ pub mod drivers {
     }
 }
 
-#[path = "../../../kernel/src/fs/fat16.rs"]
-pub mod fat16;
+pub mod fat16 { include!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../kernel/src/fs/fat16.rs")); }
 
-#[path = "../../../kernel/src/boot/dtb.rs"]
-pub mod dtb;
+pub mod dtb { include!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../kernel/src/boot/dtb.rs")); }
 
 #[cfg(test)]
 mod fat16_integration_tests {
@@ -264,27 +259,19 @@ mod fat16_integration_tests {
 pub mod mm;
 
 pub mod net {
-    #[path = "../../../../kernel/src/net/arp.rs"]
-    pub mod arp;
-    #[path = "../../../../kernel/src/net/stack.rs"]
-    pub mod stack;
-    #[path = "../../../../kernel/src/net/interface.rs"]
-    pub mod interface;
-    #[path = "../../../../kernel/src/net/udp.rs"]
-    pub mod udp;
+    pub mod arp { include!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../kernel/src/net/arp.rs")); }
+    pub mod stack { include!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../kernel/src/net/stack.rs")); }
+    pub mod interface { include!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../kernel/src/net/interface.rs")); }
+    pub mod udp { include!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../kernel/src/net/udp.rs")); }
 }
 
-#[path = "../../../kernel/src/drivers/pci.rs"]
-pub mod pci;
+pub mod pci { include!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../kernel/src/drivers/pci.rs")); }
 
-#[path = "../../../kernel/src/mm/heap.rs"]
-pub mod heap;
+pub mod heap { include!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../kernel/src/mm/heap.rs")); }
 
-#[path = "../../../kernel/src/mm/virtual_range.rs"]
-pub mod virtual_range;
+pub mod virtual_range { include!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../kernel/src/mm/virtual_range.rs")); }
 
 pub use mm::paging;
 
 // Exercise the production scheduler policy in the host-side unit-test harness.
-#[path = "../../../kernel/src/task/scheduler.rs"]
-pub mod scheduler;
+pub mod scheduler { include!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../kernel/src/task/scheduler.rs")); }
