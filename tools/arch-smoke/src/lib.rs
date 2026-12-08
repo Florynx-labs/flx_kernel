@@ -30,3 +30,14 @@ pub mod arch {
 // accidental x86-only dependencies in common synchronization code.
 #[path = "../../../kernel/src/sync/spinlock.rs"]
 pub mod spinlock;
+
+// Keep architecture-only state modules in the compile-smoke crate so CI checks the exact
+// production sources rather than a parallel reimplementation.
+#[path = "../../../kernel/src/arch/aarch64/mmu.rs"]
+pub mod mmu;
+#[path = "../../../kernel/src/arch/aarch64/context.rs"]
+pub mod context;
+#[path = "../../../kernel/src/arch/aarch64/fpu.rs"]
+pub mod fpu;
+#[path = "../../../kernel/src/arch/aarch64/psci.rs"]
+pub mod psci;
