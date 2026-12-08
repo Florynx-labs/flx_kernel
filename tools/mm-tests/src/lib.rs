@@ -3,76 +3,7 @@
 
 // Hardware-only operations are intentionally unavailable in the host test harness.
 // The pure page-table helpers can be tested; invoking these methods must fail loudly.
-pub mod arch {
-    pub fn nx_enabled() -> bool {
-        panic!("hardware NX state is unavailable in host tests")
-    }
-
-    pub unsafe fn activate_address_space(_root_phys: u64) {
-        panic!("hardware address-space activation is unavailable in host tests")
-    }
-
-    pub fn current_address_space_root() -> u64 {
-        panic!("hardware address-space state is unavailable in host tests")
-    }
-
-    pub unsafe fn invalidate_tlb_page(_address: u64) {
-        // The page-table rollback unit test operates on an inactive fake page table.
-    }
-
-    pub mod x86_64 {
-        pub mod acpi {
-            include!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../kernel/src/arch/x86_64/acpi.rs"));
-        }
-
-        pub mod interrupts {
-            pub const IRQ_BASE: u8 = 32;
-
-            pub struct InterruptFrame;
-
-            pub fn register_handler(_vector: u8, _handler: fn(&mut InterruptFrame)) {}
-        }
-
-        pub mod port {
-            use core::marker::PhantomData;
-
-            pub struct Port<T>(PhantomData<T>);
-
-            impl<T> Port<T> {
-                pub const fn new(_port: u16) -> Self {
-                    Self(PhantomData)
-                }
-            }
-
-            impl Port<u8> {
-                pub unsafe fn read(&self) -> u8 {
-                    panic!("port I/O unavailable in host tests")
-                }
-                pub unsafe fn write(&mut self, _value: u8) {
-                    panic!("port I/O unavailable in host tests")
-                }
-            }
-
-            impl Port<u16> {
-                pub unsafe fn read(&self) -> u16 {
-                    panic!("port I/O unavailable in host tests")
-                }
-                pub unsafe fn write(&mut self, _value: u16) {
-                    panic!("port I/O unavailable in host tests")
-                }
-            }
-
-            impl Port<u32> {
-                pub unsafe fn read(&self) -> u32 {
-                    panic!("port I/O unavailable in host tests")
-                }
-                pub unsafe fn write(&mut self, _value: u32) {
-                    panic!("port I/O unavailable in host tests")
-                }
-            }
-        }
-    }
-}
+pub mod arch;
 
 pub mod sync {
     use std::sync::{Mutex, MutexGuard};
