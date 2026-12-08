@@ -14,6 +14,6 @@ pub fn nx_enabled() -> bool {
         // The page-table rollback unit test operates on an inactive fake page table.
     }
 
-    #[path = "../x86_64.rs"]
+    #[path = "x86_64.rs"]
 pub mod x86_64;
 
