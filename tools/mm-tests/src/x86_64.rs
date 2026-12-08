@@ -1,7 +1,5 @@
-pub mod acpi {
-            #[path = "../../../kernel/src/arch/x86_64/acpi.rs"]
-        pub mod acpi;
-        }
+#[path = "../../../kernel/src/arch/x86_64/acpi.rs"]
+pub mod acpi;
 
         pub mod interrupts {
             pub const IRQ_BASE: u8 = 32;
