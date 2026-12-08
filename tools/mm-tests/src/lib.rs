@@ -21,8 +21,9 @@ pub mod arch {
     }
 
     pub mod x86_64 {
-        #[path = "../../../../kernel/src/arch/x86_64/acpi.rs"]
-        pub mod acpi;
+        pub mod acpi {
+            include!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../kernel/src/arch/x86_64/acpi.rs"));
+        }
 
         pub mod interrupts {
             pub const IRQ_BASE: u8 = 32;
