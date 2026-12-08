@@ -29,7 +29,8 @@ pub fn enable_access() -> bool {
     // SAFETY: ID_AA64PFR0_EL1 is a read-only feature register.
     unsafe { core::arch::asm!("mrs {v}, id_aa64pfr0_el1", v = out(reg) features, options(nomem, nostack, preserves_flags)); }
     let fp_field = (features >> 16) & 0xf;
-    if fp_field == 0xf { return false; }
+    let simd_field = (features >> 20) & 0xf;
+    if fp_field == 0xf || simd_field == 0xf { return false; }
     let cpacr: u64;
     // SAFETY: CPACR_EL1 is writable at EL1; FPEN=0b11 grants EL0/EL1 access.
     unsafe {
@@ -48,6 +49,8 @@ const _: () = assert!(core::mem::size_of::<FpState>() == 528);
 #[cfg(target_arch = "aarch64")]
 global_asm!(
     r#"
+    .arch_extension fp
+    .arch_extension simd
     .section .text
     .balign 4
     .global __flx_aarch64_fpu_save
