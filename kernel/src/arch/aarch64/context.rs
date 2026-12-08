@@ -27,7 +27,8 @@ impl Context {
         let mut context = Self::default();
         context.x19_x28[0] = arg0 as u64;
         context.x19_x28[1] = arg1 as u64;
-        context.link_register = entry as u64;
+        context.x19_x28[2] = entry as u64; // x21: entry function for the trampoline
+        context.link_register = __flx_aarch64_thread_trampoline as *const () as u64;
         context.stack_pointer = (stack_top & !0xf) as u64;
         context
     }
@@ -59,12 +60,22 @@ __flx_aarch64_context_switch:
     mov sp, x9
     msr tpidr_el0, x10
     ret
+
+    .global __flx_aarch64_thread_trampoline
+__flx_aarch64_thread_trampoline:
+    mov x0, x19
+    mov x1, x20
+    mov x29, xzr
+    mov x30, xzr
+    blr x21
+    brk #0
 "#
 );
 
 #[cfg(target_arch = "aarch64")]
 extern "C" {
     fn __flx_aarch64_context_switch(previous: *mut Context, next: *const Context);
+    fn __flx_aarch64_thread_trampoline();
 }
 
 /// Switch from previous to next. The run-queue lock and IRQ mask must cover the switch.
