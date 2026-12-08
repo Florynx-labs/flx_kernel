@@ -71,7 +71,7 @@ fn call(function: u64, arg1: u64, arg2: u64, arg3: u64) -> Result<i64, PsciError
             // SAFETY: firmware conduit and SMCCC function IDs are supplied by the PSCI ABI.
             unsafe {
                 asm!("hvc #0",
-                    inout("x0") result, in("x1") arg1, in("x2") arg2, in("x3") arg3,
+                    inout("x0") result, inout("x1") arg1 => _, inout("x2") arg2 => _, inout("x3") arg3 => _,
                     lateout("x4") _, lateout("x5") _, lateout("x6") _, lateout("x7") _,
                     lateout("x8") _, lateout("x9") _, lateout("x10") _, lateout("x11") _,
                     lateout("x12") _, lateout("x13") _, lateout("x14") _, lateout("x15") _,
