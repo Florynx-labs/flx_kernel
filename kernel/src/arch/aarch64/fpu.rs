@@ -22,6 +22,24 @@ impl FpState {
         Self { vectors: [0; 32], fpcr: 0, fpsr: 0 }
     }
 }
+/// Enable EL1 access to FP/ASIMD when the CPU implements the feature.
+#[cfg(target_arch = "aarch64")]
+pub fn enable_access() -> bool {
+    let features: u64;
+    // SAFETY: ID_AA64PFR0_EL1 is a read-only feature register.
+    unsafe { core::arch::asm!("mrs {v}, id_aa64pfr0_el1", v = out(reg) features, options(nomem, nostack, preserves_flags)); }
+    let fp_field = (features >> 16) & 0xf;
+    if fp_field == 0xf { return false; }
+    let cpacr: u64;
+    // SAFETY: CPACR_EL1 is writable at EL1; FPEN=0b11 grants EL0/EL1 access.
+    unsafe {
+        core::arch::asm!("mrs {v}, cpacr_el1", v = out(reg) cpacr, options(nomem, nostack, preserves_flags));
+        let enabled = cpacr | (3 << 20);
+        core::arch::asm!("msr cpacr_el1, {v}", "isb", v = in(reg) enabled, options(nostack, preserves_flags));
+    }
+    true
+}
+
 impl Default for FpState {
     fn default() -> Self { Self::zeroed() }
 }
