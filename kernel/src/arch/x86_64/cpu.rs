@@ -276,18 +276,10 @@ impl CpuFeatures {
     /// Detect CPU and OS-managed execution-state capabilities.
     pub fn detect() -> Self {
         let basic_max = __cpuid(0).eax;
-        let leaf1 = if basic_max >= 1 { __cpuid(1) } else { core::arch::x86_64::CpuidResult { eax: 0, ebx: 0, ecx: 0, edx: 0 } };
+        let leaf1 = __cpuid(1);
         let ext_max = __cpuid(0x8000_0000).eax;
-        let ext1 = if ext_max >= 0x8000_0001 {
-            __cpuid(0x8000_0001)
-        } else {
-            core::arch::x86_64::CpuidResult { eax: 0, ebx: 0, ecx: 0, edx: 0 }
-        };
-        let ext7 = if ext_max >= 0x8000_0007 {
-            __cpuid(0x8000_0007)
-        } else {
-            core::arch::x86_64::CpuidResult { eax: 0, ebx: 0, ecx: 0, edx: 0 }
-        };
+        let ext1_edx = if ext_max >= 0x8000_0001 { __cpuid(0x8000_0001).edx } else { 0 };
+        let ext7_edx = if ext_max >= 0x8000_0007 { __cpuid(0x8000_0007).edx } else { 0 };
         let addr = if ext_max >= 0x8000_0008 {
             __cpuid(0x8000_0008).eax
         } else { 0 };
@@ -315,8 +307,8 @@ impl CpuFeatures {
             xsave,
             avx_state_enabled,
             avx512_state_enabled,
-            nx: ext1.edx & (1 << 20) != 0,
-            invariant_tsc: ext7.edx & (1 << 8) != 0,
+            nx: ext1_edx & (1 << 20) != 0,
+            invariant_tsc: ext7_edx & (1 << 8) != 0,
             physical_address_bits: (addr & 0xff) as u8,
             virtual_address_bits: ((addr >> 8) & 0xff) as u8,
         }
