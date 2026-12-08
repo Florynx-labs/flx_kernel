@@ -23,6 +23,7 @@ const _: () = assert!(core::mem::size_of::<Context>() == 112);
 
 impl Context {
     /// Construct an initial context that returns to entry with x0=arg0 and x1=arg1.
+    #[cfg(target_arch = "aarch64")]
     pub fn new(stack_top: usize, entry: usize, arg0: usize, arg1: usize) -> Self {
         let mut context = Self::default();
         context.x19_x28[0] = arg0 as u64;
