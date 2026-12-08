@@ -1,4 +1,4 @@
-#[path = "../../../../kernel/src/arch/x86_64/acpi.rs"]
+#[path = "../../../kernel/src/arch/x86_64/acpi.rs"]
 pub mod acpi;
 
         pub mod interrupts {
