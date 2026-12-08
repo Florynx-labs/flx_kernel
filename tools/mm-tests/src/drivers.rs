@@ -1,4 +1,6 @@
 pub use crate::pci;
+#[path = "../../../kernel/src/drivers/bus.rs"]
+pub mod bus;
     #[path = "../../../kernel/src/drivers/ps2_mouse.rs"]
 pub mod ps2_mouse;
 
