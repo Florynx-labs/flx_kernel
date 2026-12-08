@@ -134,7 +134,7 @@ jobs:
       - name: Install QEMU RISC-V system emulator
         run: |
           sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 update
-          sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 install -y --no-install-recommends qemu-system-misc qemu-system-riscv64 opensbi
+          sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 install -y --no-install-recommends qemu-system-misc qemu-system-riscv opensbi
 
       - name: Cross-check RISC-V supervisor and SBI primitives
         run: cargo check --package flx-riscv64-smoke --lib --target riscv64gc-unknown-none-elf --color never
