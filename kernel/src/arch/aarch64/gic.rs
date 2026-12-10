@@ -20,8 +20,24 @@ const VIRTUAL_TIMER_PPI: u32 = 27;
 const GICR_IPRIORITYR: usize = GICR_BASE + 0x10400;
 const PHYSICAL_TIMER_PPI: u32 = 30;
 
+/// Virtual MMIO bases for a GICv3 distributor and the boot CPU redistributor.
+///
+/// These are kernel virtual addresses, not raw physical addresses. The caller must map
+/// both ranges with Device memory attributes before invoking the initialization routine.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct GicV3MmioBases {
+    pub distributor: usize,
+    pub redistributor: usize,
+}
+
+pub const QEMU_VIRT_GIC_BASES: GicV3MmioBases = GicV3MmioBases {
+    distributor: GICD_BASE,
+    redistributor: GICR_BASE,
+};
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GicError {
+    InvalidMmioBase,
     RedistributorWakeTimeout,
     RedistributorWritePendingTimeout,
     DistributorWritePendingTimeout,
@@ -42,18 +58,35 @@ unsafe fn write32(address: usize, value: u32) {
     unsafe { write_volatile(address as *mut u32, value) }
 }
 
-/// Initializes the QEMU virt GICv3 boot-CPU interface and enables the EL1 physical timer PPI.
+/// Initializes the QEMU virt GICv3 boot-CPU interface using its standard MMIO layout.
 ///
 /// # Safety
-/// Must run at EL1 on QEMU virt with the GICv3 distributor/redistributor mapped at the
-/// architectural QEMU virt addresses. The current implementation assumes CPU 0's redistributor.
+/// Must run at EL1 with QEMU virt GICv3 MMIO mapped at its architectural addresses.
 pub unsafe fn init_physical_timer_ppi() -> Result<(), GicError> {
+    // SAFETY: this wrapper supplies the documented QEMU virt GICv3 mapping.
+    unsafe { init_physical_timer_ppi_with_bases(QEMU_VIRT_GIC_BASES) }
+}
+
+/// Initializes the boot CPU's GICv3 interface and enables the EL1 physical timer PPI.
+///
+/// # Safety
+/// Must run at EL1. Both virtual bases must refer to correctly mapped GICv3 Device-memory
+/// regions, the redistributor must belong to the current boot CPU, and no other CPU may
+/// concurrently reconfigure these registers.
+pub unsafe fn init_physical_timer_ppi_with_bases(
+    bases: GicV3MmioBases,
+) -> Result<(), GicError> {
+    if bases.distributor & 3 != 0 || bases.redistributor & 3 != 0 {
+        return Err(GicError::InvalidMmioBase);
+    }
+    let gicd = bases.distributor;
+    let gicr = bases.redistributor;
     // Wake the boot CPU redistributor.
-    let waker = unsafe { read32(GICR_WAKER) } & !(1 << 1);
-    unsafe { write32(GICR_WAKER, waker) };
+    let waker = unsafe { read32((gicr + 0x14)) } & !(1 << 1);
+    unsafe { write32((gicr + 0x14), waker) };
     let mut awake = false;
     for _ in 0..1_000_000 {
-        if unsafe { read32(GICR_WAKER) } & (1 << 2) == 0 {
+        if unsafe { read32((gicr + 0x14)) } & (1 << 2) == 0 {
             awake = true;
             break;
         }
@@ -69,13 +102,13 @@ pub unsafe fn init_physical_timer_ppi() -> Result<(), GicError> {
         // UEFI may leave its virtual timer PPI enabled and pending. This kernel
         // owns the EL1 timer from this point, so retire that inherited source
         // before unmasking IRQ and use the physical timer PPI (INTID 30) only.
-        write32(GICR_ICENABLER0, inherited_virtual_timer_mask);
-        write32(GICR_ICPENDR0, inherited_virtual_timer_mask);
+        write32((gicr + 0x10180), inherited_virtual_timer_mask);
+        write32((gicr + 0x10280), inherited_virtual_timer_mask);
         // Configure the physical timer as Group 1 Non-secure, then enable its PPI.
-        write32(GICR_IGROUPR0, read32(GICR_IGROUPR0) | ppi_mask);
-        core::ptr::write_volatile((GICR_IPRIORITYR + PHYSICAL_TIMER_PPI as usize) as *mut u8, 0x80);
+        write32((gicr + 0x10080), read32((gicr + 0x10080)) | ppi_mask);
+        core::ptr::write_volatile(((gicr + 0x10400) + PHYSICAL_TIMER_PPI as usize) as *mut u8, 0x80);
         core::arch::asm!("dsb sy", options(nostack, preserves_flags));
-        write32(GICR_ISENABLER0, ppi_mask);
+        write32((gicr + 0x10100), ppi_mask);
         core::arch::asm!("dsb sy", options(nostack, preserves_flags));
     }
     // QEMU completes redistributor SGI/PPI register writes synchronously. DSB above
@@ -83,12 +116,12 @@ pub unsafe fn init_physical_timer_ppi() -> Result<(), GicError> {
 
     // Read back the two PPI control bits. A silent/incorrect MMIO mapping must not
     // be mistaken for a successfully configured interrupt source.
-    let group = unsafe { read32(GICR_IGROUPR0) };
-    let enabled = unsafe { read32(GICR_ISENABLER0) };
+    let group = unsafe { read32((gicr + 0x10080)) };
+    let enabled = unsafe { read32((gicr + 0x10100)) };
     let inherited_virtual_timer_enabled =
-        unsafe { read32(GICR_ISENABLER0) } & inherited_virtual_timer_mask != 0;
+        unsafe { read32((gicr + 0x10100)) } & inherited_virtual_timer_mask != 0;
     let inherited_virtual_timer_pending =
-        unsafe { read32(GICR_ISPENDR0) } & inherited_virtual_timer_mask != 0;
+        unsafe { read32((gicr + 0x10200)) } & inherited_virtual_timer_mask != 0;
     if group & ppi_mask == 0
         || enabled & ppi_mask == 0
         || inherited_virtual_timer_enabled
@@ -99,12 +132,12 @@ pub unsafe fn init_physical_timer_ppi() -> Result<(), GicError> {
 
     // Enable Group 1 Non-secure interrupts at the distributor and wait for completion.
     unsafe {
-        write32(GICD_CTLR, read32(GICD_CTLR) | (1 << 1));
+        write32(gicd, read32(gicd) | (1 << 1));
         core::arch::asm!("dsb sy", options(nostack, preserves_flags));
     }
     // QEMU's GICv3 distributor applies this control write synchronously; DSB above
     // provides completion ordering before the CPU interface is enabled.
-    if unsafe { read32(GICD_CTLR) } & (1 << 1) == 0 {
+    if unsafe { read32(gicd) } & (1 << 1) == 0 {
         return Err(GicError::DistributorConfigurationFailed);
     }
 
