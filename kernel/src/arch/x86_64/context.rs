@@ -59,7 +59,10 @@ struct TaskStack {
 }
 
 impl TaskStack {
-    const EMPTY: Self = Self { base: 0, frames: [0; TASK_STACK_PAGES] };
+    const EMPTY: Self = Self {
+        base: 0,
+        frames: [0; TASK_STACK_PAGES],
+    };
 }
 
 struct TaskContext {
@@ -89,7 +92,10 @@ struct ContextMap {
 }
 
 impl ContextMap {
-    const EMPTY: Self = Self { task_id: 0, context_index: 0 };
+    const EMPTY: Self = Self {
+        task_id: 0,
+        context_index: 0,
+    };
 }
 
 static mut TASK_CONTEXTS: [TaskContext; MAX_TASKS] = [const { TaskContext::empty() }; MAX_TASKS];
@@ -133,7 +139,11 @@ fn free_stack_frames(frames: &[u64; TASK_STACK_PAGES]) {
     for physical in frames.iter().copied() {
         if physical != 0 {
             if let Err(error) = frame::free_frame(physical) {
-                crate::kerror!("Could not return task stack frame {:#x}: {:?}", physical, error);
+                crate::kerror!(
+                    "Could not return task stack frame {:#x}: {:?}",
+                    physical,
+                    error
+                );
                 crate::arch::halt_forever();
             }
         }
@@ -177,7 +187,9 @@ fn allocate_task_stack(index: usize, phys_offset: u64) -> Result<TaskStack, Task
             return Err(TaskSpawnError::Paging(PagingError::AddressOverflow));
         };
         // SAFETY: the allocated frame is reachable through the bootloader physical map.
-        unsafe { core::ptr::write_bytes(virtual_address as *mut u8, 0, FRAME_SIZE as usize); }
+        unsafe {
+            core::ptr::write_bytes(virtual_address as *mut u8, 0, FRAME_SIZE as usize);
+        }
     }
 
     if let Err(error) = active.map_4k_range(base, &frames, PageFlags::KERNEL_DATA) {
@@ -230,7 +242,9 @@ fn release_task_stack(stack: TaskStack, phys_offset: u64) -> Result<(), TaskSpaw
     }
 
     // Scrub through the contiguous virtual stack while every page is still mapped.
-    unsafe { core::ptr::write_bytes(stack.base as *mut u8, 0, TASK_STACK_SIZE); }
+    unsafe {
+        core::ptr::write_bytes(stack.base as *mut u8, 0, TASK_STACK_SIZE);
+    }
     for (index, expected) in stack.frames.iter().copied().enumerate() {
         let address = stack.base + index as u64 * FRAME_SIZE;
         let unmapped = active.unmap_4k(address).map_err(TaskSpawnError::Paging)?;
@@ -358,7 +372,9 @@ fn prepare_interrupt_stack(
         // standard interrupt frame, and both values describe a valid ring-0 stack.
         let iret_tail = (frame as *mut u64).add(20);
         iret_tail.write(top as u64);
-        iret_tail.add(1).write(crate::arch::x86_64::gdt::KERNEL_DATA_SELECTOR as u64);
+        iret_tail
+            .add(1)
+            .write(crate::arch::x86_64::gdt::KERNEL_DATA_SELECTOR as u64);
     }
     Some(frame)
 }
@@ -366,13 +382,17 @@ fn prepare_interrupt_stack(
 fn read_mxcsr() -> u32 {
     let mut value = 0u32;
     // SAFETY: `value` is 4-byte aligned and STMXCSR writes exactly four bytes.
-    unsafe { core::arch::asm!("stmxcsr [{}]", in(reg) &mut value, options(nostack, preserves_flags)); }
+    unsafe {
+        core::arch::asm!("stmxcsr [{}]", in(reg) &mut value, options(nostack, preserves_flags));
+    }
     value
 }
 
 fn write_mxcsr(value: u32) {
     // SAFETY: `value` is 4-byte aligned and 0x3f80 is a valid MXCSR control value.
-    unsafe { core::arch::asm!("ldmxcsr [{}]", in(reg) &value, options(nostack, preserves_flags)); }
+    unsafe {
+        core::arch::asm!("ldmxcsr [{}]", in(reg) &value, options(nostack, preserves_flags));
+    }
 }
 
 extern "C" fn preemptive_worker() -> ! {
@@ -467,7 +487,10 @@ pub fn start_preemptive_demo(phys_offset: u64) -> bool {
         };
         // SAFETY: The scheduler lock serializes this boot-time map publication.
         unsafe {
-            map_entry.write(ContextMap { task_id: boot_task.0, context_index: context_index as u8 });
+            map_entry.write(ContextMap {
+                task_id: boot_task.0,
+                context_index: context_index as u8,
+            });
             CONTEXT_MAP_LEN += 1;
         }
         if scheduler.schedule_next() != Some(boot_task) {
@@ -529,9 +552,8 @@ pub fn spawn_kernel_task(entry: extern "C" fn() -> !) -> Result<TaskId, TaskSpaw
         }
     };
     // SAFETY: the fixed stack pages are mapped and exclusively reserved for this task.
-    let stack_bytes = unsafe {
-        core::slice::from_raw_parts_mut(stack.base as *mut u8, TASK_STACK_SIZE)
-    };
+    let stack_bytes =
+        unsafe { core::slice::from_raw_parts_mut(stack.base as *mut u8, TASK_STACK_SIZE) };
     let Some(frame) = prepare_interrupt_stack(stack_bytes, entry) else {
         release_task_stack(stack, phys_offset)?;
         clear_context_reservation(context_index);
@@ -560,14 +582,20 @@ pub fn spawn_kernel_task(entry: extern "C" fn() -> !) -> Result<TaskId, TaskSpaw
     unsafe {
         if CONTEXT_MAP_LEN != 0 {
             let previous = map_entry.sub(1);
-            debug_assert!((*previous).task_id < task.0, "context map TaskIds must stay sorted");
+            debug_assert!(
+                (*previous).task_id < task.0,
+                "context map TaskIds must stay sorted"
+            );
         }
         context.interrupt_frame = frame as usize;
         context.fpu = FxSaveArea::initial();
         context.stack = stack;
         context.task_id = task.0;
         context.reserved = false;
-        map_entry.write(ContextMap { task_id: task.0, context_index: context_index as u8 });
+        map_entry.write(ContextMap {
+            task_id: task.0,
+            context_index: context_index as u8,
+        });
         CONTEXT_MAP_LEN += 1;
     }
     drop(scheduler);
@@ -588,7 +616,9 @@ fn clear_context_reservation(index: usize) {
 /// before the architecture context slot can be reaped.
 pub fn exit_current() -> ! {
     // SAFETY: The IDT reserves TASK_EXIT_VECTOR for the scheduler's task-exit dispatcher.
-    unsafe { core::arch::asm!("int {vector}", vector = const TASK_EXIT_VECTOR, options(nomem, nostack)); }
+    unsafe {
+        core::arch::asm!("int {vector}", vector = const TASK_EXIT_VECTOR, options(nomem, nostack));
+    }
     crate::arch::halt_forever()
 }
 
@@ -617,7 +647,9 @@ pub fn reap_kernel_task(task: TaskId) -> Result<(), TaskSpawnError> {
     scheduler.reap(task).map_err(TaskSpawnError::Scheduler)?;
     // Keep the context reserved until its mappings and frames are released outside the lock.
     let stack = unsafe { (*context).stack };
-    unsafe { (*context).reserved = true; }
+    unsafe {
+        (*context).reserved = true;
+    }
     drop(scheduler);
 
     if let Err(error) = release_task_stack(stack, TASK_STACK_PHYS_OFFSET.load(Ordering::Acquire)) {
@@ -668,7 +700,9 @@ pub fn reap_exited_test_worker() -> bool {
         return false;
     }
     if reap_kernel_task(TaskId(id)).is_ok() {
-        EXITED_TEST_TASK.compare_exchange(id, 0, Ordering::AcqRel, Ordering::Acquire).ok();
+        EXITED_TEST_TASK
+            .compare_exchange(id, 0, Ordering::AcqRel, Ordering::Acquire)
+            .ok();
         true
     } else {
         false
@@ -705,7 +739,6 @@ pub fn on_timer_interrupt(
     if next == current {
         return frame;
     }
-
 
     let Some((_, previous_fpu)) = context_slots(current) else {
         crate::kerror!("Preempted task has no saved FPU slot");
@@ -801,7 +834,8 @@ pub fn on_task_exit_interrupt(
     }
     PREEMPTIVE_SWITCHES.fetch_add(1, Ordering::Relaxed);
     // SAFETY: The scheduler selected a runnable task with a saved or synthetic interrupt frame.
-    let next_frame = unsafe { next_frame_slot.read() as *mut crate::arch::x86_64::interrupts::InterruptFrame };
+    let next_frame =
+        unsafe { next_frame_slot.read() as *mut crate::arch::x86_64::interrupts::InterruptFrame };
     if next_frame.is_null() {
         crate::kerror!("Next task has no saved interrupt frame");
         crate::arch::halt_forever();
@@ -825,12 +859,19 @@ pub fn switch_cycle_metrics() -> (u64, u64, u64, u64) {
         SWITCH_CYCLE_TOTAL.load(Ordering::Relaxed) / samples
     };
     let maximum = SWITCH_CYCLE_MAX.load(Ordering::Relaxed);
-    (samples, if samples == 0 { 0 } else { minimum }, average, maximum)
+    (
+        samples,
+        if samples == 0 { 0 } else { minimum },
+        average,
+        maximum,
+    )
 }
 
 /// True after each test worker has resumed and verified its distinct MXCSR value.
 pub fn workers_fpu_validated() -> bool {
-    WORKER_FPU_VALIDATED.iter().all(|validated| validated.load(Ordering::Acquire))
+    WORKER_FPU_VALIDATED
+        .iter()
+        .all(|validated| validated.load(Ordering::Acquire))
 }
 
 /// Confirms the idle/boot task's MXCSR control state after it has been preempted and resumed.

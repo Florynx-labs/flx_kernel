@@ -73,9 +73,7 @@ pub unsafe fn init_physical_timer_ppi() -> Result<(), GicError> {
 /// Must run at EL1. Both virtual bases must refer to correctly mapped GICv3 Device-memory
 /// regions, the redistributor must belong to the current boot CPU, and no other CPU may
 /// concurrently reconfigure these registers.
-pub unsafe fn init_physical_timer_ppi_with_bases(
-    bases: GicV3MmioBases,
-) -> Result<(), GicError> {
+pub unsafe fn init_physical_timer_ppi_with_bases(bases: GicV3MmioBases) -> Result<(), GicError> {
     if bases.distributor & 3 != 0 || bases.redistributor & 3 != 0 {
         return Err(GicError::InvalidMmioBase);
     }
@@ -106,7 +104,10 @@ pub unsafe fn init_physical_timer_ppi_with_bases(
         write32((gicr + 0x10280), inherited_virtual_timer_mask);
         // Configure the physical timer as Group 1 Non-secure, then enable its PPI.
         write32((gicr + 0x10080), read32((gicr + 0x10080)) | ppi_mask);
-        core::ptr::write_volatile(((gicr + 0x10400) + PHYSICAL_TIMER_PPI as usize) as *mut u8, 0x80);
+        core::ptr::write_volatile(
+            ((gicr + 0x10400) + PHYSICAL_TIMER_PPI as usize) as *mut u8,
+            0x80,
+        );
         core::arch::asm!("dsb sy", options(nostack, preserves_flags));
         write32((gicr + 0x10100), ppi_mask);
         core::arch::asm!("dsb sy", options(nostack, preserves_flags));
@@ -168,7 +169,9 @@ pub unsafe fn init_physical_timer_ppi_with_bases(
         core::arch::asm!("dsb sy", "isb", options(nostack, preserves_flags));
     }
     let group1_enabled: u64;
-    unsafe { core::arch::asm!("mrs {value}, ICC_IGRPEN1_EL1", value = out(reg) group1_enabled, options(nomem, nostack, preserves_flags)); }
+    unsafe {
+        core::arch::asm!("mrs {value}, ICC_IGRPEN1_EL1", value = out(reg) group1_enabled, options(nomem, nostack, preserves_flags));
+    }
     if group1_enabled & 1 == 0 {
         return Err(GicError::CpuInterfaceUnavailable);
     }
@@ -179,7 +182,9 @@ pub unsafe fn init_physical_timer_ppi_with_bases(
 pub fn acknowledge_group1() -> u32 {
     let iar: u64;
     // SAFETY: GIC system-register interface was enabled during initialization.
-    unsafe { core::arch::asm!("mrs {value}, ICC_IAR1_EL1", value = out(reg) iar, options(nomem, nostack, preserves_flags)); }
+    unsafe {
+        core::arch::asm!("mrs {value}, ICC_IAR1_EL1", value = out(reg) iar, options(nomem, nostack, preserves_flags));
+    }
     iar as u32
 }
 

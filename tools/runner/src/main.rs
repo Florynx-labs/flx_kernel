@@ -41,13 +41,23 @@ fn main() -> Result<()> {
         cargo_cmd.arg("--release");
     }
     match (userspace_smoke, scheduler_linear) {
-        (true, true) => { cargo_cmd.arg("--features").arg("userspace-smoke,scheduler-linear"); }
-        (true, false) => { cargo_cmd.arg("--features").arg("userspace-smoke"); }
-        (false, true) => { cargo_cmd.arg("--features").arg("scheduler-linear"); }
+        (true, true) => {
+            cargo_cmd
+                .arg("--features")
+                .arg("userspace-smoke,scheduler-linear");
+        }
+        (true, false) => {
+            cargo_cmd.arg("--features").arg("userspace-smoke");
+        }
+        (false, true) => {
+            cargo_cmd.arg("--features").arg("scheduler-linear");
+        }
         (false, false) => {}
     }
 
-    let status = cargo_cmd.status().context("Failed to execute cargo build")?;
+    let status = cargo_cmd
+        .status()
+        .context("Failed to execute cargo build")?;
     if !status.success() {
         bail!("Kernel compilation failed with status: {}", status);
     }
@@ -70,7 +80,10 @@ fn main() -> Result<()> {
         .join("target")
         .join(format!("flx-kernel-uefi-{}.img", profile));
 
-    println!("[3/4] Creating UEFI disk image at: {}", uefi_image.display());
+    println!(
+        "[3/4] Creating UEFI disk image at: {}",
+        uefi_image.display()
+    );
     let uefi_boot = bootloader::UefiBoot::new(&kernel_binary);
     uefi_boot
         .create_disk_image(&uefi_image)
@@ -153,12 +166,19 @@ fn main() -> Result<()> {
         ))
         .arg("-device")
         .arg("virtio-blk-pci,drive=flxblk2,disable-modern=on")
+        // Keep one modern VirtIO PCI function present for safe capability/region discovery.
+        .arg("-device")
+        .arg("virtio-gpu-pci")
         .arg("-m")
         .arg("512M");
 
     // Pass through any extra arguments
     for arg in std::env::args().skip(1) {
-        if arg == "--release" || arg == "--no-run" || arg == "--userspace-smoke" || arg == "--scheduler-linear" {
+        if arg == "--release"
+            || arg == "--no-run"
+            || arg == "--userspace-smoke"
+            || arg == "--scheduler-linear"
+        {
             continue;
         }
         qemu_cmd.arg(arg);
@@ -172,8 +192,12 @@ fn main() -> Result<()> {
 
 fn create_tftp_test_file(root_dir: &Path) -> Result<PathBuf> {
     let tftp_root = root_dir.join("target").join("flx-tftp");
-    std::fs::create_dir_all(&tftp_root)
-        .with_context(|| format!("Failed to create TFTP fixture directory at {}", tftp_root.display()))?;
+    std::fs::create_dir_all(&tftp_root).with_context(|| {
+        format!(
+            "Failed to create TFTP fixture directory at {}",
+            tftp_root.display()
+        )
+    })?;
     std::fs::write(tftp_root.join("flx-probe.bin"), b"flx-qemu-rx-probe-v1")
         .context("Failed to write deterministic QEMU TFTP fixture")?;
     Ok(tftp_root)
@@ -181,8 +205,12 @@ fn create_tftp_test_file(root_dir: &Path) -> Result<PathBuf> {
 
 fn create_virtio_test_disk(root_dir: &Path, file_name: &str) -> Result<PathBuf> {
     let path = root_dir.join("target").join(file_name);
-    let mut file = File::create(&path)
-        .with_context(|| format!("Failed to create VirtIO block test disk at {}", path.display()))?;
+    let mut file = File::create(&path).with_context(|| {
+        format!(
+            "Failed to create VirtIO block test disk at {}",
+            path.display()
+        )
+    })?;
     const PARTITION_START: u64 = 2048;
     const VOLUME_SECTORS: u64 = 8192;
     const TOTAL_SECTORS: u64 = PARTITION_START + VOLUME_SECTORS;
@@ -240,7 +268,8 @@ fn create_virtio_test_disk(root_dir: &Path, file_name: &str) -> Result<PathBuf> 
     let mut second_cluster = [0u8; 512];
     second_cluster[..contents.len() - 512].copy_from_slice(&contents[512..]);
     write_test_sector(&mut file, PARTITION_START + 98, &second_cluster)?;
-    file.flush().context("Failed to flush VirtIO block test disk")?;
+    file.flush()
+        .context("Failed to flush VirtIO block test disk")?;
     Ok(path)
 }
 

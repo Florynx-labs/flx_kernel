@@ -1,11 +1,11 @@
-//! Compile-time PCI driver matching for the currently supported x86_64 devices.
+//! Static driver matching for the currently supported devices.
 //!
 //! The registry is deliberately static: it allocates no memory and only returns devices from
 //! the read-only PCI inventory. A match is not a successful attachment; each driver must still
 //! validate its BARs, DMA mapping and device state before enabling bus mastering.
 
-use crate::drivers::pci::{self, PciDevice};
 use crate::drivers::bus::{find_driver, DeviceIdentity, DeviceMatch, DriverRegistration};
+use crate::drivers::pci::{self, PciDevice};
 
 const VIRTIO_VENDOR_ID: u16 = 0x1af4;
 
@@ -20,9 +20,21 @@ const BLOCK_MATCHES: [DeviceMatch; 1] = [DeviceMatch::pci(VIRTIO_VENDOR_ID, 0x10
 const NET_MATCHES: [DeviceMatch; 1] = [DeviceMatch::pci(VIRTIO_VENDOR_ID, 0x1000)];
 const RNG_MATCHES: [DeviceMatch; 1] = [DeviceMatch::pci(VIRTIO_VENDOR_ID, 0x1005)];
 const DRIVERS: [DriverRegistration; 3] = [
-    DriverRegistration { id: DriverId::VirtioBlockLegacy as u16, name: "virtio-block-legacy", matches: &BLOCK_MATCHES },
-    DriverRegistration { id: DriverId::VirtioNetLegacy as u16, name: "virtio-net-legacy", matches: &NET_MATCHES },
-    DriverRegistration { id: DriverId::VirtioRngLegacy as u16, name: "virtio-rng-legacy", matches: &RNG_MATCHES },
+    DriverRegistration {
+        id: DriverId::VirtioBlockLegacy as u16,
+        name: "virtio-block-legacy",
+        matches: &BLOCK_MATCHES,
+    },
+    DriverRegistration {
+        id: DriverId::VirtioNetLegacy as u16,
+        name: "virtio-net-legacy",
+        matches: &NET_MATCHES,
+    },
+    DriverRegistration {
+        id: DriverId::VirtioRngLegacy as u16,
+        name: "virtio-rng-legacy",
+        matches: &RNG_MATCHES,
+    },
 ];
 
 /// Copies every matching function into caller-owned bounded storage and returns the total
@@ -32,11 +44,7 @@ pub fn find_all(id: DriverId, output: &mut [PciDevice]) -> usize {
     if !DRIVERS.iter().any(|entry| entry.id == id as u16) {
         return 0;
     }
-    collect_matches(
-        id,
-        (0..pci::device_count()).filter_map(pci::device),
-        output,
-    )
+    collect_matches(id, (0..pci::device_count()).filter_map(pci::device), output)
 }
 
 /// Returns the first device matched by this driver's static registration.
@@ -57,8 +65,13 @@ mod tests {
     fn registrations_are_unique_and_match_only_the_declared_legacy_ids() {
         assert_eq!(DRIVERS.len(), 3);
         for (index, entry) in DRIVERS.iter().enumerate() {
-            assert!(DRIVERS[index + 1..].iter().all(|other| other.id != entry.id));
-            assert!(entry.matches.iter().all(|rule| rule.vendor_id == Some(VIRTIO_VENDOR_ID)));
+            assert!(DRIVERS[index + 1..]
+                .iter()
+                .all(|other| other.id != entry.id));
+            assert!(entry
+                .matches
+                .iter()
+                .all(|rule| rule.vendor_id == Some(VIRTIO_VENDOR_ID)));
             assert!(entry.matches.iter().all(|rule| {
                 rule.bus == crate::drivers::bus::DeviceBus::Pci
                     && rule.vendor_id == Some(VIRTIO_VENDOR_ID)
@@ -86,9 +99,18 @@ mod tests {
             device_id: 0x1041,
             ..rng
         };
-        assert!(matches!(matching_driver(&rng), Some(DriverId::VirtioRngLegacy)));
-        assert!(matches!(matching_driver(&block), Some(DriverId::VirtioBlockLegacy)));
-        assert!(matches!(matching_driver(&net), Some(DriverId::VirtioNetLegacy)));
+        assert!(matches!(
+            matching_driver(&rng),
+            Some(DriverId::VirtioRngLegacy)
+        ));
+        assert!(matches!(
+            matching_driver(&block),
+            Some(DriverId::VirtioBlockLegacy)
+        ));
+        assert!(matches!(
+            matching_driver(&net),
+            Some(DriverId::VirtioNetLegacy)
+        ));
         assert_eq!(matching_driver(&modern_rng), None);
         assert_eq!(matching_driver(&modern_net), None);
     }
@@ -165,19 +187,6 @@ fn collect_matches(
 }
 
 fn matching_driver(device: &PciDevice) -> Option<DriverId> {
-    let identity = DeviceIdentity::pci(
-        device.vendor_id,
-        device.device_id,
-        device.class_code,
-        device.subclass,
-    );
-    let id = find_driver(&DRIVERS, &identity)?.id;
-    match id {
-        value if value == DriverId::VirtioBlockLegacy as u16 => Some(DriverId::VirtioBlockLegacy),
-        value if value == DriverId::VirtioNetLegacy as u16 => Some(DriverId::VirtioNetLegacy),
-        value if value == DriverId::VirtioRngLegacy as u16 => Some(DriverId::VirtioRngLegacy),
-        _ => None,
-    }
     let identity = DeviceIdentity::pci(
         device.vendor_id,
         device.device_id,

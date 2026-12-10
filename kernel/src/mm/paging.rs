@@ -299,7 +299,10 @@ impl ActivePageTable {
             return Err(PagingError::AlreadyMapped);
         }
         unsafe {
-            write_volatile(leaf, (physical_addr & ADDRESS_MASK) | flags.bits() | extra_leaf_flags);
+            write_volatile(
+                leaf,
+                (physical_addr & ADDRESS_MASK) | flags.bits() | extra_leaf_flags,
+            );
         }
         flush_tlb_page(virtual_addr);
         Ok(())

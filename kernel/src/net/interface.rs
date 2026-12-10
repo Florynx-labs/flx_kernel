@@ -4,7 +4,7 @@
 //! Ethernet frame at a time; callers schedule it from a kernel worker or the idle loop.
 
 use crate::drivers::virtio_net::{self, VirtioNetError};
-use crate::net::stack::{Ipv4Config, Inbound, NetworkError, NetworkStack};
+use crate::net::stack::{Inbound, Ipv4Config, NetworkError, NetworkStack};
 use crate::sync::Spinlock;
 
 const MAX_FRAME_SIZE: usize = 1514;
@@ -89,13 +89,11 @@ pub fn init(mac: [u8; 6], config: Ipv4Config) -> Result<(), InterfaceError> {
     init_for(InterfaceId(0), mac, config)
 }
 
-pub fn init_for(
-    id: InterfaceId,
-    mac: [u8; 6],
-    config: Ipv4Config,
-) -> Result<(), InterfaceError> {
+pub fn init_for(id: InterfaceId, mac: [u8; 6], config: Ipv4Config) -> Result<(), InterfaceError> {
     let mut guard = INTERFACES.lock();
-    let interface = guard.get_mut(id.0).ok_or(InterfaceError::InvalidInterface)?;
+    let interface = guard
+        .get_mut(id.0)
+        .ok_or(InterfaceError::InvalidInterface)?;
     if interface.is_some() {
         return Err(InterfaceError::AlreadyInitialized);
     }
@@ -114,7 +112,10 @@ pub fn config() -> Result<Ipv4Config, InterfaceError> {
 }
 
 pub fn config_for(id: InterfaceId) -> Result<Ipv4Config, InterfaceError> {
-    INTERFACES.lock().get(id.0).ok_or(InterfaceError::InvalidInterface)?
+    INTERFACES
+        .lock()
+        .get(id.0)
+        .ok_or(InterfaceError::InvalidInterface)?
         .as_ref()
         .map(|interface| interface.stack.config())
         .ok_or(InterfaceError::NotInitialized)
@@ -128,7 +129,10 @@ pub fn neighbor_mac_for(
     id: InterfaceId,
     address: [u8; 4],
 ) -> Result<Option<[u8; 6]>, InterfaceError> {
-    INTERFACES.lock().get(id.0).ok_or(InterfaceError::InvalidInterface)?
+    INTERFACES
+        .lock()
+        .get(id.0)
+        .ok_or(InterfaceError::InvalidInterface)?
         .as_ref()
         .map(|interface| interface.stack.neighbor_mac(address))
         .ok_or(InterfaceError::NotInitialized)
@@ -139,7 +143,10 @@ pub fn stats() -> Result<InterfaceStats, InterfaceError> {
 }
 
 pub fn stats_for(id: InterfaceId) -> Result<InterfaceStats, InterfaceError> {
-    INTERFACES.lock().get(id.0).ok_or(InterfaceError::InvalidInterface)?
+    INTERFACES
+        .lock()
+        .get(id.0)
+        .ok_or(InterfaceError::InvalidInterface)?
         .as_ref()
         .map(|interface| interface.stats)
         .ok_or(InterfaceError::NotInitialized)
@@ -152,7 +159,13 @@ pub fn send_udp(
     destination_port: u16,
     payload: &[u8],
 ) -> Result<(), InterfaceError> {
-    send_udp_on(InterfaceId(0), destination, source_port, destination_port, payload)
+    send_udp_on(
+        InterfaceId(0),
+        destination,
+        source_port,
+        destination_port,
+        payload,
+    )
 }
 
 pub fn send_udp_on(
@@ -207,7 +220,8 @@ pub fn poll() -> Result<PollOutcome, InterfaceError> {
 pub fn poll_for(id: InterfaceId) -> Result<PollOutcome, InterfaceError> {
     let mut input = [0u8; MAX_FRAME_SIZE];
     let Some(input_length) = virtio_net::receive_from(virtio_net::VirtioNetId(id.0), &mut input)
-        .map_err(InterfaceError::Driver)? else {
+        .map_err(InterfaceError::Driver)?
+    else {
         return Ok(PollOutcome::Idle);
     };
     let mut response = [0u8; MAX_FRAME_SIZE];
@@ -242,7 +256,8 @@ pub fn poll_for(id: InterfaceId) -> Result<PollOutcome, InterfaceError> {
                     interface.stats.udp_dropped = interface.stats.udp_dropped.saturating_add(1);
                     PollOutcome::UdpDropped
                 } else {
-                    let index = (interface.queue_head + interface.queue_length) % UDP_QUEUE_CAPACITY;
+                    let index =
+                        (interface.queue_head + interface.queue_length) % UDP_QUEUE_CAPACITY;
                     let mut queued = QueuedUdp {
                         source_ip: packet.source_ip,
                         source_port: packet.source_port,
@@ -331,7 +346,10 @@ mod tests {
             },
         )
         .unwrap();
-        assert_eq!(super::config_for(secondary).unwrap().address, [198, 51, 100, 3]);
+        assert_eq!(
+            super::config_for(secondary).unwrap().address,
+            [198, 51, 100, 3]
+        );
         assert_eq!(super::neighbor_mac_for(secondary, PEER_IP), Ok(None));
 
         assert_eq!(
@@ -344,14 +362,7 @@ mod tests {
         assert_eq!(request.target_ip, PEER_IP);
 
         let mut frame = [0u8; 64];
-        let length = arp::build_reply(
-            &mut frame,
-            PEER_MAC,
-            PEER_IP,
-            LOCAL_MAC,
-            LOCAL_IP,
-        )
-        .unwrap();
+        let length = arp::build_reply(&mut frame, PEER_MAC, PEER_IP, LOCAL_MAC, LOCAL_IP).unwrap();
         install_test_frame(frame[..length].to_vec());
         assert_eq!(super::poll(), Ok(PollOutcome::Ignored));
         assert_eq!(super::neighbor_mac(PEER_IP), Ok(Some(PEER_MAC)));
@@ -364,14 +375,7 @@ mod tests {
 
         let mut reply = [0u8; 128];
         let length = udp::build_udp_ipv4_frame(
-            &mut reply,
-            PEER_MAC,
-            LOCAL_MAC,
-            PEER_IP,
-            LOCAL_IP,
-            9001,
-            9000,
-            b"pong",
+            &mut reply, PEER_MAC, LOCAL_MAC, PEER_IP, LOCAL_IP, 9001, 9000, b"pong",
         )
         .unwrap();
         install_test_frame(reply[..length].to_vec());
@@ -383,11 +387,17 @@ mod tests {
         let mut payload = [0u8; 8];
         let received = super::receive_udp(&mut payload).unwrap().unwrap();
         assert_eq!(received.source_ip, PEER_IP);
-        assert_eq!((received.source_port, received.destination_port), (9001, 9000));
+        assert_eq!(
+            (received.source_port, received.destination_port),
+            (9001, 9000)
+        );
         assert_eq!(&payload[..received.payload_length], b"pong");
         assert_eq!(super::poll(), Ok(PollOutcome::Idle));
         assert_eq!(super::stats().unwrap().udp_received, 1);
         assert_eq!(super::stats().unwrap().tx_frames, 2);
-        assert_eq!(super::stats_for(secondary).unwrap(), super::InterfaceStats::default());
+        assert_eq!(
+            super::stats_for(secondary).unwrap(),
+            super::InterfaceStats::default()
+        );
     }
 }

@@ -169,7 +169,10 @@ pub unsafe fn install_el1_vectors() -> Result<(), VectorInstallError> {
 
     // Mask all exception classes before publishing the vector table.
     unsafe {
-        core::arch::asm!("msr daifset, #0xf", options(nomem, nostack, preserves_flags));
+        core::arch::asm!(
+            "msr daifset, #0xf",
+            options(nomem, nostack, preserves_flags)
+        );
     }
 
     let address = core::ptr::addr_of!(__flx_aarch64_el1_vectors) as u64;
@@ -192,13 +195,17 @@ pub unsafe fn install_el1_vectors() -> Result<(), VectorInstallError> {
 /// Enables only IRQ exceptions after the GIC and IRQ handler are ready.
 pub unsafe fn enable_irq() {
     // SAFETY: caller guarantees an installed vector table and initialized interrupt controller.
-    unsafe { core::arch::asm!("msr daifclr, #2", options(nomem, nostack, preserves_flags)); }
+    unsafe {
+        core::arch::asm!("msr daifclr, #2", options(nomem, nostack, preserves_flags));
+    }
 }
 
 /// Triggers a controlled BRK exception; the sync handler advances ELR_EL1 and resumes here.
 pub fn trigger_controlled_breakpoint() {
     // SAFETY: the exception vector table must have been installed before this call.
-    unsafe { core::arch::asm!("brk #0xf00", options(nostack)); }
+    unsafe {
+        core::arch::asm!("brk #0xf00", options(nostack));
+    }
 }
 
 /// Whether the controlled BRK was received and returned from successfully.
@@ -248,7 +255,9 @@ extern "C" fn __flx_aarch64_sync_dispatch() {
     }
 
     loop {
-        unsafe { core::arch::asm!("wfe", options(nomem, nostack)); }
+        unsafe {
+            core::arch::asm!("wfe", options(nomem, nostack));
+        }
     }
 }
 
@@ -304,6 +313,8 @@ extern "C" fn __flx_aarch64_unhandled_dispatch(kind: u64) -> ! {
     LAST_FAR.store(far, Ordering::Relaxed);
     LAST_UNHANDLED_KIND.store(kind, Ordering::Relaxed);
     loop {
-        unsafe { core::arch::asm!("wfe", options(nomem, nostack)); }
+        unsafe {
+            core::arch::asm!("wfe", options(nomem, nostack));
+        }
     }
 }

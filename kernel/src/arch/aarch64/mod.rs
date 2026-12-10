@@ -12,30 +12,32 @@ pub const ARCH_NAME: &str = "aarch64";
 pub const PAGE_SIZE: usize = 4096;
 
 #[cfg(target_arch = "aarch64")]
+pub mod context;
+#[cfg(target_arch = "aarch64")]
+pub mod cpu_ext;
+#[cfg(target_arch = "aarch64")]
 pub mod exceptions;
+#[cfg(target_arch = "aarch64")]
+pub mod fpu;
 #[cfg(target_arch = "aarch64")]
 pub mod gic;
 #[cfg(target_arch = "aarch64")]
 pub mod gicv2;
 #[cfg(target_arch = "aarch64")]
-pub mod timer;
-#[cfg(target_arch = "aarch64")]
-pub mod cpu_ext;
-#[cfg(target_arch = "aarch64")]
 pub mod mmu;
 #[cfg(target_arch = "aarch64")]
-pub mod context;
-#[cfg(target_arch = "aarch64")]
-pub mod fpu;
-#[cfg(target_arch = "aarch64")]
 pub mod psci;
+#[cfg(target_arch = "aarch64")]
+pub mod timer;
 
 /// Waits for an interrupt/event forever.
 #[cfg(target_arch = "aarch64")]
 pub fn halt() -> ! {
     loop {
         // SAFETY: WFE is available to the kernel at EL1 and has no memory operands.
-        unsafe { core::arch::asm!("wfe", options(nomem, nostack)); }
+        unsafe {
+            core::arch::asm!("wfe", options(nomem, nostack));
+        }
     }
 }
 
@@ -43,21 +45,27 @@ pub fn halt() -> ! {
 #[cfg(target_arch = "aarch64")]
 pub fn wait_for_interrupt() {
     // SAFETY: WFI is available at EL1 and resumes when an interrupt is signaled.
-    unsafe { core::arch::asm!("wfi", options(nomem, nostack)); }
+    unsafe {
+        core::arch::asm!("wfi", options(nomem, nostack));
+    }
 }
 
 /// Masks IRQ exceptions only, preserving the caller's FIQ, SError, and debug mask state.
 #[cfg(target_arch = "aarch64")]
 pub fn disable_interrupts() {
     // SAFETY: DAIFSet is available to privileged kernel code.
-    unsafe { core::arch::asm!("msr daifset, #2", options(nomem, nostack, preserves_flags)); }
+    unsafe {
+        core::arch::asm!("msr daifset, #2", options(nomem, nostack, preserves_flags));
+    }
 }
 
 /// Unmasks IRQ exceptions only; other DAIF mask bits are left unchanged.
 #[cfg(target_arch = "aarch64")]
 pub fn enable_interrupts() {
     // SAFETY: DAIFClr is available to privileged kernel code.
-    unsafe { core::arch::asm!("msr daifclr, #2", options(nomem, nostack, preserves_flags)); }
+    unsafe {
+        core::arch::asm!("msr daifclr, #2", options(nomem, nostack, preserves_flags));
+    }
 }
 
 /// Returns the current exception level (EL0–EL3).
@@ -65,7 +73,9 @@ pub fn enable_interrupts() {
 pub fn current_exception_level() -> u8 {
     let value: u64;
     // SAFETY: CurrentEL is readable from privileged code.
-    unsafe { core::arch::asm!("mrs {value}, CurrentEL", value = out(reg) value, options(nomem, nostack, preserves_flags)); }
+    unsafe {
+        core::arch::asm!("mrs {value}, CurrentEL", value = out(reg) value, options(nomem, nostack, preserves_flags));
+    }
     ((value >> 2) & 0b11) as u8
 }
 
@@ -74,7 +84,9 @@ pub fn current_exception_level() -> u8 {
 pub fn mpidr_el1() -> u64 {
     let value: u64;
     // SAFETY: MPIDR_EL1 is readable from EL1.
-    unsafe { core::arch::asm!("mrs {value}, MPIDR_EL1", value = out(reg) value, options(nomem, nostack, preserves_flags)); }
+    unsafe {
+        core::arch::asm!("mrs {value}, MPIDR_EL1", value = out(reg) value, options(nomem, nostack, preserves_flags));
+    }
     value
 }
 
@@ -113,7 +125,6 @@ pub unsafe fn invalidate_tlb_all_el1() {
     }
 }
 
-
 /// Native AArch64 implementation of the architecture-neutral CPU contract.
 #[cfg(target_arch = "aarch64")]
 pub struct AArch64;
@@ -123,13 +134,19 @@ pub struct AArch64;
 impl crate::arch::interface::CpuArchitecture for AArch64 {
     const NAME: &'static str = "aarch64";
 
-    fn disable_interrupts() { disable_interrupts(); }
-    fn enable_interrupts() { enable_interrupts(); }
+    fn disable_interrupts() {
+        disable_interrupts();
+    }
+    fn enable_interrupts() {
+        enable_interrupts();
+    }
 
     fn interrupts_enabled() -> bool {
         let daif: u64;
         // SAFETY: DAIF is readable from privileged EL1 code.
-        unsafe { core::arch::asm!("mrs {value}, daif", value = out(reg) daif, options(nomem, nostack, preserves_flags)); }
+        unsafe {
+            core::arch::asm!("mrs {value}, daif", value = out(reg) daif, options(nomem, nostack, preserves_flags));
+        }
         daif & (1 << 7) == 0
     }
 
@@ -138,9 +155,13 @@ impl crate::arch::interface::CpuArchitecture for AArch64 {
         mpidr_el1() & 0x0000_00ff_00ff_ffff
     }
 
-    fn wait_for_interrupt() { wait_for_interrupt(); }
+    fn wait_for_interrupt() {
+        wait_for_interrupt();
+    }
 
-    fn halt_forever() -> ! { halt() }
+    fn halt_forever() -> ! {
+        halt()
+    }
 
     fn nx_enabled() -> bool {
         // This x86 four-level paging backend's NX bit is not an AArch64 UXN/PXN descriptor.
@@ -151,7 +172,9 @@ impl crate::arch::interface::CpuArchitecture for AArch64 {
     fn current_address_space_root() -> u64 {
         let root: u64;
         // SAFETY: TTBR0_EL1 is readable by privileged EL1 code.
-        unsafe { core::arch::asm!("mrs {root}, TTBR0_EL1", root = out(reg) root, options(nomem, nostack, preserves_flags)); }
+        unsafe {
+            core::arch::asm!("mrs {root}, TTBR0_EL1", root = out(reg) root, options(nomem, nostack, preserves_flags));
+        }
         root & 0x0000_ffff_ffff_f000
     }
 
@@ -180,6 +203,8 @@ impl crate::arch::interface::CpuArchitecture for AArch64 {
 
     unsafe fn invalidate_tlb_all() {
         // SAFETY: forwarded from the trait caller.
-        unsafe { invalidate_tlb_all_el1(); }
+        unsafe {
+            invalidate_tlb_all_el1();
+        }
     }
 }

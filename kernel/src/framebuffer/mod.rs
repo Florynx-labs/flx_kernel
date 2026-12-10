@@ -3,10 +3,10 @@
 pub mod font;
 pub mod writer;
 
-pub use writer::{Color, FrameBufferWriter};
 use crate::sync::Spinlock;
 use bootloader_api::info::FrameBufferInfo;
 use core::fmt;
+pub use writer::{Color, FrameBufferWriter};
 
 /// Global console framebuffer writer.
 pub static FRAMEBUFFER: Spinlock<Option<FrameBufferWriter>> = Spinlock::new(None);

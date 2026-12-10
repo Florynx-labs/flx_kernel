@@ -1,8 +1,8 @@
 //! x86_64 architecture support for FLX Kernel.
 
-pub mod cpu;
 pub mod acpi;
 pub mod context;
+pub mod cpu;
 pub mod gdt;
 pub mod idt;
 pub mod interrupts;

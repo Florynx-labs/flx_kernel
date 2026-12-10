@@ -97,11 +97,21 @@ impl DeviceMatch {
             || self.compatible.is_some();
         has_selector
             && self.bus == device.bus
-            && self.vendor_id.is_none_or(|expected| device.vendor_id == Some(expected))
-            && self.device_id.is_none_or(|expected| device.device_id == Some(expected))
-            && self.class_code.is_none_or(|expected| device.class_code == Some(expected))
-            && self.subclass.is_none_or(|expected| device.subclass == Some(expected))
-            && self.compatible.is_none_or(|expected| device.compatible == Some(expected))
+            && self
+                .vendor_id
+                .is_none_or(|expected| device.vendor_id == Some(expected))
+            && self
+                .device_id
+                .is_none_or(|expected| device.device_id == Some(expected))
+            && self
+                .class_code
+                .is_none_or(|expected| device.class_code == Some(expected))
+            && self
+                .subclass
+                .is_none_or(|expected| device.subclass == Some(expected))
+            && self
+                .compatible
+                .is_none_or(|expected| device.compatible == Some(expected))
     }
 }
 
@@ -121,9 +131,25 @@ pub fn find_driver<'a>(
         .find(|driver| driver.matches.iter().any(|entry| entry.matches(device)))
 }
 
+/// Matches the first registered Device Tree driver against a NUL-separated compatible list.
+/// Invalid UTF-8 entries are ignored, and no allocation is performed.
+pub fn find_device_tree_driver<'a>(
+    registrations: &'a [DriverRegistration],
+    compatible_list: &[u8],
+) -> Option<&'a DriverRegistration> {
+    compatible_list
+        .split(|byte| *byte == 0)
+        .filter(|entry| !entry.is_empty())
+        .filter_map(|entry| core::str::from_utf8(entry).ok())
+        .find_map(|compatible| find_driver(registrations, &DeviceIdentity::device_tree(compatible)))
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{find_driver, DeviceBus, DeviceIdentity, DeviceMatch, DriverRegistration};
+    use super::{
+        find_device_tree_driver, find_driver, DeviceBus, DeviceIdentity, DeviceMatch,
+        DriverRegistration,
+    };
 
     static MATCHES: [DeviceMatch; 2] = [
         DeviceMatch::pci(0x1af4, 0x1000),
@@ -165,7 +191,19 @@ mod tests {
             compatible: None,
         };
         assert!(!empty.matches(&DeviceIdentity::pci(0x1af4, 0x1000, 2, 0)));
-        assert!(!DeviceMatch::pci_class(1, 6)
-            .matches(&DeviceIdentity::pci(0x1af4, 0x1000, 2, 0)));
+        assert!(!DeviceMatch::pci_class(1, 6).matches(&DeviceIdentity::pci(0x1af4, 0x1000, 2, 0)));
+    }
+
+    #[test]
+    fn matches_null_separated_device_tree_compatible_property_without_allocating() {
+        let candidate = b"vendor,unknown\0arm,pl011\0";
+        assert_eq!(
+            find_device_tree_driver(&DRIVERS, candidate).map(|driver| driver.name),
+            Some("console")
+        );
+        assert_eq!(
+            find_device_tree_driver(&DRIVERS, b"\xff\0vendor,unknown\0"),
+            None
+        );
     }
 }

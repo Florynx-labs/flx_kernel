@@ -2,9 +2,9 @@
 //! Shared kernel services must depend on explicit architecture interfaces, not on
 //! architecture register layouts or device-specific I/O.
 
+pub mod aarch64;
 pub mod interface;
 pub mod x86_64;
-pub mod aarch64;
 
 // Experimental primitives are compiled only by the dedicated RISC-V cross-check crate.
 #[cfg(target_arch = "riscv64")]
@@ -59,7 +59,6 @@ pub fn wait_for_interrupt() {
 pub fn halt_forever() -> ! {
     <ActiveCpu as interface::CpuArchitecture>::halt_forever()
 }
-
 
 /// Errors reported while installing the architecture-specific CPU exception environment.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

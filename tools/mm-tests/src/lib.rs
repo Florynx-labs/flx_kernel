@@ -36,10 +36,16 @@ pub mod drivers {
     pub mod local_apic {
         pub fn end_of_interrupt() {}
     }
+    #[path = "../../../../kernel/src/drivers/bus.rs"]
+    pub mod bus;
+    #[path = "../../../../kernel/src/drivers/framework.rs"]
+    pub mod framework;
     #[path = "../../../../kernel/src/drivers/registry.rs"]
     pub mod registry;
     #[path = "../../../../kernel/src/drivers/virtio_queue.rs"]
     pub mod virtio_queue;
+    #[path = "../../../../kernel/src/drivers/virtio_pci.rs"]
+    pub mod virtio_pci;
 
     pub mod virtio_block {
         use std::cell::RefCell;

@@ -88,5 +88,7 @@ extern "C" {
 #[inline]
 pub unsafe fn switch(previous: *mut Context, next: *const Context) {
     // SAFETY: upheld by the scheduler's context-switch critical section.
-    unsafe { __flx_aarch64_context_switch(previous, next); }
+    unsafe {
+        __flx_aarch64_context_switch(previous, next);
+    }
 }

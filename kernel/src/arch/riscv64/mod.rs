@@ -87,7 +87,9 @@ pub fn enable_interrupts() {
 #[inline]
 pub fn wait_for_interrupt() {
     // SAFETY: WFI is a standard privileged RISC-V instruction.
-    unsafe { asm!("wfi", options(nomem, nostack)); }
+    unsafe {
+        asm!("wfi", options(nomem, nostack));
+    }
 }
 
 /// Installs a direct-mode supervisor trap-vector base.
@@ -118,11 +120,7 @@ pub unsafe fn install_trap_vector(entry: usize) -> Result<(), TrapVectorError> {
 /// # Safety
 /// Must be called in supervisor mode with a compatible SBI implementation available.
 /// The caller must pass arguments valid for the selected extension/function pair.
-pub unsafe fn sbi_call(
-    extension_id: usize,
-    function_id: usize,
-    args: [usize; 6],
-) -> SbiRet {
+pub unsafe fn sbi_call(extension_id: usize, function_id: usize, args: [usize; 6]) -> SbiRet {
     let error_bits: usize;
     let value: usize;
 
@@ -142,7 +140,10 @@ pub unsafe fn sbi_call(
         );
     }
 
-    SbiRet { error: error_bits as isize, value }
+    SbiRet {
+        error: error_bits as isize,
+        value,
+    }
 }
 
 /// Programs the next absolute supervisor timer event through the SBI TIME extension.

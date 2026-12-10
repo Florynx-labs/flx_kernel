@@ -57,6 +57,8 @@ require "[OK   ] Heap growth self-test ("
 require "[OK   ] ACPI MADT ("
 require "[OK   ] IO-APIC MMIO probe ("
 require "[OK   ] PCI inventory ("
+require "[OK   ] PCI capabilities ("
+require "[OK   ] VirtIO modern PCI regions ("
 require "[OK   ] PCI BAR decode ("
 require "[OK   ] PCI display inventory ("
 if [ "${PROFILE}" = "pic-fallback" ]; then

@@ -139,9 +139,8 @@ pub fn calibrate_and_test_timer() -> Result<u64, LocalApicError> {
     if elapsed == 0 || pit_elapsed == 0 {
         return Err(LocalApicError::TimerUnavailable);
     }
-    let timer_hz = (elapsed as u64)
-        .saturating_mul(crate::drivers::pit::TICK_HZ as u64)
-        / pit_elapsed;
+    let timer_hz =
+        (elapsed as u64).saturating_mul(crate::drivers::pit::TICK_HZ as u64) / pit_elapsed;
     let periodic_count = timer_hz / crate::drivers::pit::TICK_HZ as u64;
     if periodic_count == 0 || periodic_count > u32::MAX as u64 {
         return Err(LocalApicError::TimerUnavailable);
@@ -151,7 +150,10 @@ pub fn calibrate_and_test_timer() -> Result<u64, LocalApicError> {
     TIMER_TICK_COUNT.store(0, Ordering::Release);
     // SAFETY: Configure periodic delivery on the registered vector and arm a valid counter.
     unsafe {
-        write_msr(IA32_X2APIC_LVT_TIMER, TIMER_PERIODIC as u64 | TIMER_VECTOR as u64);
+        write_msr(
+            IA32_X2APIC_LVT_TIMER,
+            TIMER_PERIODIC as u64 | TIMER_VECTOR as u64,
+        );
         write_msr(IA32_X2APIC_INITIAL_COUNT, periodic_count);
     }
     let delivered = wait_for_timer_ticks(TIMER_TEST_TICKS);
@@ -188,7 +190,10 @@ fn wait_for_timer_ticks(target: u64) -> bool {
 fn stop_timer() {
     // SAFETY: Mask the timer before clearing its counter to prevent further delivery.
     unsafe {
-        write_msr(IA32_X2APIC_LVT_TIMER, TIMER_MASKED as u64 | TIMER_VECTOR as u64);
+        write_msr(
+            IA32_X2APIC_LVT_TIMER,
+            TIMER_MASKED as u64 | TIMER_VECTOR as u64,
+        );
         write_msr(IA32_X2APIC_INITIAL_COUNT, 0);
     }
 }

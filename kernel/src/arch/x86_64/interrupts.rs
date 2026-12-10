@@ -54,7 +54,9 @@ impl InterruptFrame {
             let rsp = (self as *const Self as usize + core::mem::size_of::<Self>()) as u64;
             let ss: u16;
             // SAFETY: Reading SS is a side-effect-free selector read at CPL0.
-            unsafe { core::arch::asm!("mov {0:x}, ss", out(reg) ss, options(nomem, nostack, preserves_flags)); }
+            unsafe {
+                core::arch::asm!("mov {0:x}, ss", out(reg) ss, options(nomem, nostack, preserves_flags));
+            }
             (rsp, ss as u64)
         }
     }
@@ -317,7 +319,11 @@ fn dump_frame(f: &InterruptFrame) {
     let name = EXCEPTION_NAMES[f.vector as usize];
     // CR2 is overwritten by any nested page fault. Capture it before logging, because the
     // logger may touch a mapping that is missing in the newly activated address space.
-    let fault_address = if f.vector == 14 { Some(cpu::read_cr2()) } else { None };
+    let fault_address = if f.vector == 14 {
+        Some(cpu::read_cr2())
+    } else {
+        None
+    };
     let (interrupted_rsp, interrupted_ss) = f.interrupted_stack();
     crate::kerror!(
         "EXCEPTION {} (vector {}), error={:#x}, CR2={:#018x}, RIP={:#018x}, CS={:#06x}, RSP={:#018x}, SS={:#06x}, RFLAGS={:#x}",
@@ -335,15 +341,34 @@ fn dump_frame(f: &InterruptFrame) {
         let e = f.error_code;
         crate::kerror!(
             "  access [{}{}{}{}]",
-            if e & 1 != 0 { "protection " } else { "not-present " },
+            if e & 1 != 0 {
+                "protection "
+            } else {
+                "not-present "
+            },
             if e & 2 != 0 { "write " } else { "read " },
             if e & 4 != 0 { "user " } else { "kernel " },
             if e & 16 != 0 { "ifetch" } else { "" },
         );
     }
-    crate::kerror!("  RAX={:#018x} RBX={:#018x} RCX={:#018x}", f.rax, f.rbx, f.rcx);
-    crate::kerror!("  RDX={:#018x} RSI={:#018x} RDI={:#018x}", f.rdx, f.rsi, f.rdi);
-    crate::kerror!("  RBP={:#018x} R8 ={:#018x} R9 ={:#018x}", f.rbp, f.r8, f.r9);
+    crate::kerror!(
+        "  RAX={:#018x} RBX={:#018x} RCX={:#018x}",
+        f.rax,
+        f.rbx,
+        f.rcx
+    );
+    crate::kerror!(
+        "  RDX={:#018x} RSI={:#018x} RDI={:#018x}",
+        f.rdx,
+        f.rsi,
+        f.rdi
+    );
+    crate::kerror!(
+        "  RBP={:#018x} R8 ={:#018x} R9 ={:#018x}",
+        f.rbp,
+        f.r8,
+        f.r9
+    );
 }
 
 /// Triggers a breakpoint exception (`int3`); used as a boot-time IDT self-test.

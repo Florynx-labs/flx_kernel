@@ -11,6 +11,8 @@ const CONFIG_DATA: u16 = 0x0cfc;
 const MAX_DEVICES: usize = 128;
 const MAX_BUSES: usize = 256;
 const MAX_BARS: usize = 6;
+const MAX_PCI_CAPABILITIES: usize = 48;
+const PCI_STATUS_CAPABILITY_LIST: u16 = 1 << 4;
 const PCI_CLASS_BRIDGE: u8 = 0x06;
 const PCI_SUBCLASS_PCI_BRIDGE: u8 = 0x04;
 
@@ -29,6 +31,105 @@ pub struct PciDevice {
     /// Raw BAR register values. They are read-only discovery data; this scanner never probes
     /// sizes by writing all ones and never changes the device command register.
     pub bars: [u32; MAX_BARS],
+    /// Bounded conventional capability chain. A malformed chain is retained as an error and
+    /// never exposed as a partially valid list.
+    pub capabilities: PciCapabilityList,
+    pub capability_error: Option<PciCapabilityError>,
+}
+
+/// One conventional PCI capability header.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct PciCapability {
+    pub id: u8,
+    pub offset: u8,
+    pub next: u8,
+}
+
+/// Errors in a device-provided conventional capability chain.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PciCapabilityError {
+    InvalidOffset(u8),
+    InvalidId(u8),
+    Cycle(u8),
+    TooMany,
+}
+
+/// Validated fixed-size list of standard PCI capabilities.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PciCapabilityList {
+    entries: [PciCapability; MAX_PCI_CAPABILITIES],
+    count: usize,
+}
+
+impl PciCapabilityList {
+    pub const EMPTY: Self = Self {
+        entries: [PciCapability {
+            id: 0,
+            offset: 0,
+            next: 0,
+        }; MAX_PCI_CAPABILITIES],
+        count: 0,
+    };
+
+    /// Walks the conventional list using aligned config-space reads supplied by the PCI backend.
+    fn parse(
+        mut offset: u8,
+        mut read_word: impl FnMut(u8) -> u32,
+    ) -> Result<Self, PciCapabilityError> {
+        let mut list = Self::EMPTY;
+        let mut visited = [false; MAX_PCI_CAPABILITIES];
+
+        while offset != 0 {
+            if !(0x40..=0xfc).contains(&offset) || offset & 0x3 != 0 {
+                return Err(PciCapabilityError::InvalidOffset(offset));
+            }
+            let index = ((offset - 0x40) / 4) as usize;
+            if visited[index] {
+                return Err(PciCapabilityError::Cycle(offset));
+            }
+            visited[index] = true;
+            if list.count == MAX_PCI_CAPABILITIES {
+                return Err(PciCapabilityError::TooMany);
+            }
+
+            let header = read_word(offset);
+            let id = header as u8;
+            if id == 0 || id == 0xff {
+                return Err(PciCapabilityError::InvalidId(id));
+            }
+            let capability = PciCapability {
+                id,
+                offset,
+                next: (header >> 8) as u8,
+            };
+            list.entries[list.count] = capability;
+            list.count += 1;
+            offset = capability.next;
+        }
+        Ok(list)
+    }
+
+    pub fn len(&self) -> usize {
+        self.count
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.count == 0
+    }
+
+    pub fn iter(&self) -> impl Iterator<Item = PciCapability> + '_ {
+        self.entries[..self.count].iter().copied()
+    }
+
+    pub fn find(&self, id: u8) -> Option<PciCapability> {
+        self.iter().find(|capability| capability.id == id)
+    }
+}
+
+impl Default for PciCapabilityList {
+    fn default() -> Self {
+        Self::EMPTY
+    }
 }
 
 /// Width and address class of a decoded PCI BAR.
@@ -36,12 +137,36 @@ pub struct PciDevice {
 pub enum PciBar {
     /// PCI encodes a 32-bit I/O base even though x86 port instructions accept 16-bit ports.
     /// Keep all address bits here so later driver binding can reject unsupported ranges safely.
-    Io { base: u32 },
-    Memory32 { base: u32, prefetchable: bool },
-    Memory64 { base: u64, prefetchable: bool },
+    Io {
+        base: u32,
+    },
+    Memory32 {
+        base: u32,
+        prefetchable: bool,
+    },
+    Memory64 {
+        base: u64,
+        prefetchable: bool,
+    },
 }
 
 impl PciDevice {
+    /// Returns the first validated conventional capability with the requested identifier.
+    pub fn capability(&self, id: u8) -> Option<PciCapability> {
+        self.capabilities.find(id)
+    }
+
+    /// Reads one aligned dword from conventional PCI configuration space.
+    ///
+    /// This read-only accessor is intended for capability decoders. It does not alter command
+    /// bits or device state; offsets beyond the 256-byte conventional header are unsupported.
+    pub fn read_config_dword(&self, offset: u8) -> Option<u32> {
+        if offset & 0x3 != 0 || offset > 0xfc {
+            return None;
+        }
+        Some(read_config(self.bus, self.device, self.function, offset))
+    }
+
     /// Enables I/O-space decoding and suppresses legacy INTx for a device with an I/O BAR.
     ///
     /// The driver must validate every BAR it will use before calling this method. It never
@@ -59,6 +184,32 @@ impl PciDevice {
             self.function,
             0x04,
             (command | (1 << 10) | 1) as u32,
+        );
+        true
+    }
+
+    /// Enables memory-space decoding for a device with at least one validated memory BAR.
+    ///
+    /// This does not enable bus mastering; it only makes assigned MMIO BARs respond to CPU
+    /// accesses. The caller must reserve and map the BAR before probing device registers.
+    pub fn enable_memory_decode(&self) -> bool {
+        if !(0..self.bar_count()).any(|index| {
+            matches!(
+                self.bar(index),
+                Some(PciBar::Memory32 { .. } | PciBar::Memory64 { .. })
+            )
+        }) {
+            return false;
+        }
+
+        let command = read_config(self.bus, self.device, self.function, 0x04) as u16;
+        // Write only the command field; the adjacent status field is write-one-to-clear.
+        write_config(
+            self.bus,
+            self.device,
+            self.function,
+            0x04,
+            (command | (1 << 1)) as u32,
         );
         true
     }
@@ -91,6 +242,11 @@ impl PciDevice {
         );
     }
 
+    /// Reports whether PCI bus mastering is currently enabled.
+    pub fn bus_mastering_enabled(&self) -> bool {
+        read_config(self.bus, self.device, self.function, 0x04) as u16 & (1 << 2) != 0
+    }
+
     /// Decodes one implemented BAR without touching PCI configuration state.
     ///
     /// A 64-bit BAR consumes the following register, so that following index returns `None`.
@@ -104,9 +260,7 @@ impl PciDevice {
 
         let raw = self.bars[index];
         if raw & 1 != 0 {
-            return Some(PciBar::Io {
-                base: raw & !0x3,
-            });
+            return Some(PciBar::Io { base: raw & !0x3 });
         }
 
         let prefetchable = raw & 0x8 != 0;
@@ -158,6 +312,8 @@ impl DeviceInventory {
             programming_interface: 0,
             header_type: 0,
             bars: [0; MAX_BARS],
+            capabilities: PciCapabilityList::EMPTY,
+            capability_error: None,
         }; MAX_DEVICES],
         count: 0,
         buses_scanned: 0,
@@ -219,6 +375,7 @@ fn read_device(bus: u8, device: u8, function: u8) -> Option<PciDevice> {
 
     let class = read_config(bus, device, function, 0x08);
     let header = read_config(bus, device, function, 0x0c);
+    let status = (read_config(bus, device, function, 0x04) >> 16) as u16;
     let header_type = (header >> 16) as u8;
     let bar_count = match header_type & 0x7f {
         0 => 6,
@@ -229,6 +386,17 @@ fn read_device(bus: u8, device: u8, function: u8) -> Option<PciDevice> {
     for (index, bar) in bars.iter_mut().take(bar_count).enumerate() {
         *bar = read_config(bus, device, function, 0x10 + (index as u8 * 4));
     }
+    let (capabilities, capability_error) = if status & PCI_STATUS_CAPABILITY_LIST != 0
+        && matches!(header_type & 0x7f, 0 | 1)
+    {
+        let first = read_config(bus, device, function, 0x34) as u8;
+        match PciCapabilityList::parse(first, |offset| read_config(bus, device, function, offset)) {
+            Ok(list) => (list, None),
+            Err(error) => (PciCapabilityList::EMPTY, Some(error)),
+        }
+    } else {
+        (PciCapabilityList::EMPTY, None)
+    };
     Some(PciDevice {
         bus,
         device,
@@ -240,6 +408,8 @@ fn read_device(bus: u8, device: u8, function: u8) -> Option<PciDevice> {
         class_code: (class >> 24) as u8,
         header_type,
         bars,
+        capabilities,
+        capability_error,
     })
 }
 
@@ -363,6 +533,7 @@ mod tests {
             programming_interface: 0x01,
             header_type: 0x80,
             bars: [0; MAX_BARS],
+            ..PciDevice::default()
         };
         assert_eq!((device.bus, device.device, device.function), (4, 7, 2));
         assert_eq!((device.vendor_id, device.device_id), (0x1234, 0xabcd));
@@ -468,5 +639,65 @@ mod tests {
         };
         truncated.bars[1] = 0x2004;
         assert_eq!(truncated.bar(1), None);
+    }
+
+    #[test]
+    fn parses_bounded_conventional_capability_chains_and_finds_by_id() {
+        use super::{PciCapabilityError, PciCapabilityList};
+        let mut config = [0u32; 64];
+        config[0x40 / 4] = 0x44_09; // vendor-specific capability, followed by 0x44
+        config[0x44 / 4] = 0x05; // MSI capability, end of list
+        let list = PciCapabilityList::parse(0x40, |offset| config[offset as usize / 4]).unwrap();
+
+        assert_eq!(list.len(), 2);
+        assert_eq!(list.find(0x05).unwrap().offset, 0x44);
+        assert_eq!(list.find(0x09).unwrap().next, 0x44);
+        assert_eq!(list.find(0x11), None);
+        assert_eq!(
+            PciCapabilityList::parse(0x41, |_| 0),
+            Err(PciCapabilityError::InvalidOffset(0x41))
+        );
+    }
+
+    #[test]
+    fn rejects_out_of_range_and_cyclic_capability_pointers() {
+        use super::{PciCapabilityError, PciCapabilityList};
+        assert_eq!(
+            PciCapabilityList::parse(0x38, |_| 0),
+            Err(PciCapabilityError::InvalidOffset(0x38))
+        );
+        assert_eq!(
+            PciCapabilityList::parse(0xff, |_| 0),
+            Err(PciCapabilityError::InvalidOffset(0xff))
+        );
+        assert_eq!(
+            PciCapabilityList::parse(0x40, |_| 0),
+            Err(PciCapabilityError::InvalidId(0))
+        );
+
+        let mut config = [0u32; 64];
+        config[0x40 / 4] = 0x44_01;
+        config[0x44 / 4] = 0x40_05;
+        assert_eq!(
+            PciCapabilityList::parse(0x40, |offset| config[offset as usize / 4]),
+            Err(PciCapabilityError::Cycle(0x40))
+        );
+    }
+
+    #[test]
+    fn accepts_a_fully_bounded_capability_chain() {
+        use super::{PciCapabilityList, MAX_PCI_CAPABILITIES};
+        let mut config = [0u32; 64];
+        for index in 0..MAX_PCI_CAPABILITIES {
+            let offset = 0x40 + (index as u8 * 4);
+            let next = if index + 1 == MAX_PCI_CAPABILITIES {
+                0
+            } else {
+                offset + 4
+            };
+            config[offset as usize / 4] = ((index as u32 + 1) & 0xff) | ((next as u32) << 8);
+        }
+        let list = PciCapabilityList::parse(0x40, |offset| config[offset as usize / 4]).unwrap();
+        assert_eq!(list.len(), MAX_PCI_CAPABILITIES);
     }
 }

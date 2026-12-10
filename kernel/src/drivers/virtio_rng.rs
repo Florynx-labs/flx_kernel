@@ -84,8 +84,7 @@ struct RingHeader {
     index: u16,
 }
 
-static DEVICES: Spinlock<[Option<VirtioRng>; MAX_INSTANCES]> =
-    Spinlock::new([None; MAX_INSTANCES]);
+static DEVICES: Spinlock<[Option<VirtioRng>; MAX_INSTANCES]> = Spinlock::new([None; MAX_INSTANCES]);
 
 /// Initializes a legacy VirtIO RNG device and performs a bounded 64-byte queue request.
 ///
@@ -207,8 +206,8 @@ fn init_device(
     let used_offset = align_up(descriptor_bytes + available_bytes, 4096)
         .ok_or(VirtioRngError::QueueUnsupported)?;
     let used_bytes = 4 + queue_size * 8;
-    let buffer_offset = align_up(used_offset + used_bytes, 16)
-        .ok_or(VirtioRngError::QueueUnsupported)?;
+    let buffer_offset =
+        align_up(used_offset + used_bytes, 16).ok_or(VirtioRngError::QueueUnsupported)?;
     if buffer_offset + RNG_CHUNK_SIZE > DMA_ARENA_SIZE {
         unsafe { write8(io_base, DEVICE_STATUS, 0) };
         return Err(VirtioRngError::QueueUnsupported);
@@ -245,7 +244,13 @@ fn init_device(
     }
 
     unsafe { write32(io_base, QUEUE_PFN, (arena_phys >> 12) as u32) };
-    unsafe { write8(io_base, DEVICE_STATUS, DEVICE_ACKNOWLEDGE | DEVICE_DRIVER | DEVICE_DRIVER_OK) };
+    unsafe {
+        write8(
+            io_base,
+            DEVICE_STATUS,
+            DEVICE_ACKNOWLEDGE | DEVICE_DRIVER | DEVICE_DRIVER_OK,
+        )
+    };
     if unsafe { read8(io_base, DEVICE_STATUS) } & DEVICE_DRIVER_OK == 0 {
         unsafe { write8(io_base, DEVICE_STATUS, 0) };
         return Err(VirtioRngError::DeviceRejected);
@@ -279,7 +284,9 @@ pub fn fill_bytes(id: VirtioRngId, output: &mut [u8]) -> Result<(), VirtioRngErr
     while offset < output.len() {
         let count = (output.len() - offset).min(RNG_CHUNK_SIZE);
         let (io_base, pci_device) = {
-            let device = device_state.as_ref().ok_or(VirtioRngError::NotInitialized)?;
+            let device = device_state
+                .as_ref()
+                .ok_or(VirtioRngError::NotInitialized)?;
             (device.io_base, device.pci_device)
         };
         let arena = unsafe {
@@ -289,7 +296,9 @@ pub fn fill_bytes(id: VirtioRngId, output: &mut [u8]) -> Result<(), VirtioRngErr
                 .cast::<u8>()
         };
         let result = {
-            let device = device_state.as_mut().ok_or(VirtioRngError::NotInitialized)?;
+            let device = device_state
+                .as_mut()
+                .ok_or(VirtioRngError::NotInitialized)?;
             request(device, arena, &mut output[offset..offset + count])
         };
         let received = match result {
@@ -399,7 +408,9 @@ fn shutdown(io_base: u16, pci_device: &PciDevice) {
 }
 
 fn align_up(value: usize, alignment: usize) -> Option<usize> {
-    value.checked_add(alignment - 1).map(|value| value & !(alignment - 1))
+    value
+        .checked_add(alignment - 1)
+        .map(|value| value & !(alignment - 1))
 }
 
 unsafe fn read8(base: u16, offset: u16) -> u8 {

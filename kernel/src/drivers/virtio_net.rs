@@ -47,8 +47,7 @@ struct DmaArena([u8; DMA_ARENA_SIZE]);
 
 static mut DMA_ARENAS: [DmaArena; MAX_INSTANCES] =
     [const { DmaArena([0; DMA_ARENA_SIZE]) }; MAX_INSTANCES];
-static DEVICES: Spinlock<[Option<VirtioNet>; MAX_INSTANCES]> =
-    Spinlock::new([None; MAX_INSTANCES]);
+static DEVICES: Spinlock<[Option<VirtioNet>; MAX_INSTANCES]> = Spinlock::new([None; MAX_INSTANCES]);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum VirtioNetError {
@@ -253,25 +252,32 @@ fn init_device(
                     next: 0,
                 },
             );
-            core::ptr::write_volatile(
-                rx_avail.add(4 + index * 2).cast::<u16>(),
-                index as u16,
-            );
+            core::ptr::write_volatile(rx_avail.add(4 + index * 2).cast::<u16>(), index as u16);
         }
     }
-    unsafe { core::ptr::write_volatile(rx_avail.cast::<RingHeader>(), RingHeader { flags: 1, index: RX_BUFFER_COUNT as u16 }) };
+    unsafe {
+        core::ptr::write_volatile(
+            rx_avail.cast::<RingHeader>(),
+            RingHeader {
+                flags: 1,
+                index: RX_BUFFER_COUNT as u16,
+            },
+        )
+    };
 
     let tx_buffer_phys = (arena_phys + TX_BUFFER_OFFSET as u64) as u32;
-    let mac = core::array::from_fn(|index| unsafe {
-        read8(io_base, CONFIG_MAC + index as u16)
-    });
+    let mac = core::array::from_fn(|index| unsafe { read8(io_base, CONFIG_MAC + index as u16) });
     if mac.iter().all(|byte| *byte == 0 || *byte == 0xff) {
         unsafe { write8(io_base, DEVICE_STATUS, 0) };
         return Err(VirtioNetError::DeviceRejected);
     }
 
     let rx_used_index = unsafe {
-        core::ptr::read_volatile(arena.add(RX_QUEUE_OFFSET + rx_layout.used_offset + 2).cast::<u16>())
+        core::ptr::read_volatile(
+            arena
+                .add(RX_QUEUE_OFFSET + rx_layout.used_offset + 2)
+                .cast::<u16>(),
+        )
     };
     let device = VirtioNet {
         pci_device,
@@ -292,7 +298,13 @@ fn init_device(
         tx_buffer_phys,
         mac,
     };
-    unsafe { write8(io_base, DEVICE_STATUS, DEVICE_ACKNOWLEDGE | DEVICE_DRIVER | DEVICE_DRIVER_OK) };
+    unsafe {
+        write8(
+            io_base,
+            DEVICE_STATUS,
+            DEVICE_ACKNOWLEDGE | DEVICE_DRIVER | DEVICE_DRIVER_OK,
+        )
+    };
     device.pci_device.enable_bus_mastering();
     // Notify the device after posting the initial RX descriptors. This makes the available
     // receive buffers visible before the backend can inject its first Ethernet frame.
@@ -339,26 +351,45 @@ pub fn transmit_from(id: VirtioNetId, frame: &[u8]) -> Result<(), VirtioNetError
     let buffer = unsafe { arena.add(TX_BUFFER_OFFSET + descriptor_id as usize * TX_BUFFER_SIZE) };
     let transmitted_length = frame.len().max(MIN_FRAME_SIZE);
     unsafe { core::ptr::write_bytes(buffer, 0, NET_HEADER_SIZE + transmitted_length) };
-    unsafe { core::ptr::copy_nonoverlapping(frame.as_ptr(), buffer.add(NET_HEADER_SIZE), frame.len()) };
-    let descriptor = unsafe { arena.add(TX_QUEUE_OFFSET).cast::<Descriptor>().add(descriptor_id as usize) };
+    unsafe {
+        core::ptr::copy_nonoverlapping(frame.as_ptr(), buffer.add(NET_HEADER_SIZE), frame.len())
+    };
+    let descriptor = unsafe {
+        arena
+            .add(TX_QUEUE_OFFSET)
+            .cast::<Descriptor>()
+            .add(descriptor_id as usize)
+    };
     unsafe {
         core::ptr::write_volatile(
             descriptor,
             Descriptor {
-                address: device.tx_buffer_phys as u64 + descriptor_id as u64 * TX_BUFFER_SIZE as u64,
+                address: device.tx_buffer_phys as u64
+                    + descriptor_id as u64 * TX_BUFFER_SIZE as u64,
                 length: (NET_HEADER_SIZE + transmitted_length) as u32,
                 flags: 0,
                 next: 0,
             },
         );
-        let avail = arena.add(TX_QUEUE_OFFSET + queue_layout(device.tx_queue_size as usize).ok_or(VirtioNetError::QueueUnsupported)?.avail_offset);
+        let avail = arena.add(
+            TX_QUEUE_OFFSET
+                + queue_layout(device.tx_queue_size as usize)
+                    .ok_or(VirtioNetError::QueueUnsupported)?
+                    .avail_offset,
+        );
         let avail_slot = device.tx_available_index % device.tx_queue_size;
         core::ptr::write_volatile(
             avail.add(4 + avail_slot as usize * 2).cast::<u16>(),
             descriptor_id,
         );
         device.tx_available_index = device.tx_available_index.wrapping_add(1);
-        core::ptr::write_volatile(avail.cast::<RingHeader>(), RingHeader { flags: 1, index: device.tx_available_index });
+        core::ptr::write_volatile(
+            avail.cast::<RingHeader>(),
+            RingHeader {
+                flags: 1,
+                index: device.tx_available_index,
+            },
+        );
     }
     device.tx_inflight_mask |= 1u8 << descriptor_id;
     device.tx_next_descriptor = (descriptor_id + 1) % TX_BUFFER_COUNT as u16;
@@ -384,9 +415,8 @@ fn reap_transmit_completions(
         let ring_slot = device.tx_used_index % device.tx_queue_size;
         let used_id_offset = device.tx_used_offset + 4 + ring_slot as usize * 8;
         let used_id = unsafe { core::ptr::read_volatile(arena.add(used_id_offset).cast::<u32>()) };
-        let used_length = unsafe {
-            core::ptr::read_volatile(arena.add(used_id_offset + 4).cast::<u32>())
-        };
+        let used_length =
+            unsafe { core::ptr::read_volatile(arena.add(used_id_offset + 4).cast::<u32>()) };
         if used_id >= TX_BUFFER_COUNT as u32 || used_length != 0 {
             return Err(VirtioNetError::DeviceRejected);
         }
@@ -410,10 +440,7 @@ pub fn receive(output: &mut [u8]) -> Result<Option<usize>, VirtioNetError> {
     receive_from(VirtioNetId(0), output)
 }
 
-pub fn receive_from(
-    id: VirtioNetId,
-    output: &mut [u8],
-) -> Result<Option<usize>, VirtioNetError> {
+pub fn receive_from(id: VirtioNetId, output: &mut [u8]) -> Result<Option<usize>, VirtioNetError> {
     let mut guard = DEVICES.lock();
     let state = guard.get_mut(id.0).ok_or(VirtioNetError::InvalidInstance)?;
     let device = state.as_mut().ok_or(VirtioNetError::NotInitialized)?;
@@ -442,13 +469,10 @@ pub fn receive_from(
     }
 
     let ring_slot = device.rx_used_index % device.rx_queue_size;
-    let used_element = unsafe {
-        arena.add(device.rx_used_offset + 4 + ring_slot as usize * 8)
-    };
+    let used_element = unsafe { arena.add(device.rx_used_offset + 4 + ring_slot as usize * 8) };
     let descriptor_id = unsafe { core::ptr::read_volatile(used_element.cast::<u32>()) } as usize;
-    let used_length = unsafe {
-        core::ptr::read_volatile(used_element.add(4).cast::<u32>()) as usize
-    };
+    let used_length =
+        unsafe { core::ptr::read_volatile(used_element.add(4).cast::<u32>()) as usize };
     if descriptor_id >= RX_BUFFER_COUNT {
         return fail_locked(state, VirtioNetError::MalformedReceive);
     }
@@ -466,9 +490,8 @@ pub fn receive_from(
         return Err(VirtioNetError::ReceiveBufferTooSmall);
     }
 
-    let source = unsafe {
-        arena.add(RX_BUFFER_OFFSET + descriptor_id * RX_BUFFER_SIZE + NET_HEADER_SIZE)
-    };
+    let source =
+        unsafe { arena.add(RX_BUFFER_OFFSET + descriptor_id * RX_BUFFER_SIZE + NET_HEADER_SIZE) };
     unsafe { core::ptr::copy_nonoverlapping(source, output.as_mut_ptr(), frame_length) };
     repost_receive_buffer(device, arena, descriptor_id);
     Ok(Some(frame_length))
@@ -488,7 +511,10 @@ fn repost_receive_buffer(device: &mut VirtioNet, arena: *mut u8, descriptor_id: 
     unsafe {
         core::ptr::write_volatile(
             avail.cast::<RingHeader>(),
-            RingHeader { flags: 1, index: device.rx_available_index },
+            RingHeader {
+                flags: 1,
+                index: device.rx_available_index,
+            },
         );
     }
     device.rx_used_index = device.rx_used_index.wrapping_add(1);
@@ -540,14 +566,21 @@ fn fail_locked<T>(
     Err(error)
 }
 
-fn configure_queue(io_base: u16, queue_index: u16, queue_offset: usize, arena_phys: u64) -> Result<usize, VirtioNetError> {
+fn configure_queue(
+    io_base: u16,
+    queue_index: u16,
+    queue_offset: usize,
+    arena_phys: u64,
+) -> Result<usize, VirtioNetError> {
     unsafe { write16(io_base, QUEUE_SELECT, queue_index) };
     let queue_size = unsafe { read16(io_base, QUEUE_SIZE) } as usize;
     if queue_size == 0 || queue_size > QUEUE_SIZE_LIMIT {
         unsafe { write8(io_base, DEVICE_STATUS, 0) };
         return Err(VirtioNetError::QueueUnsupported);
     }
-    let queue_phys = arena_phys.checked_add(queue_offset as u64).ok_or(VirtioNetError::DmaAddressTooHigh)?;
+    let queue_phys = arena_phys
+        .checked_add(queue_offset as u64)
+        .ok_or(VirtioNetError::DmaAddressTooHigh)?;
     if queue_phys & 0xfff != 0 || queue_phys + 0xfff > u32::MAX as u64 {
         return Err(VirtioNetError::DmaAddressTooHigh);
     }
@@ -565,7 +598,11 @@ fn queue_layout(queue_size: usize) -> Option<QueueLayout> {
     let used_offset = align_up(avail_offset.checked_add(avail_bytes)?, 4096)?;
     let used_bytes = 4usize.checked_add(queue_size.checked_mul(8)?)?;
     let span = align_up(used_offset.checked_add(used_bytes)?, 4096)?;
-    Some(QueueLayout { avail_offset, used_offset, span })
+    Some(QueueLayout {
+        avail_offset,
+        used_offset,
+        span,
+    })
 }
 
 const fn align_up(value: usize, alignment: usize) -> Option<usize> {
@@ -580,7 +617,9 @@ fn legacy_io_base(device: &PciDevice) -> Result<u16, VirtioNetError> {
         Some(PciBar::Io { base }) => base,
         _ => return Err(VirtioNetError::NoIoBar),
     };
-    let end = base.checked_add(0x20).ok_or(VirtioNetError::UnsupportedPortRange)?;
+    let end = base
+        .checked_add(0x20)
+        .ok_or(VirtioNetError::UnsupportedPortRange)?;
     if end > 0x1_0000 {
         return Err(VirtioNetError::UnsupportedPortRange);
     }
@@ -639,7 +678,13 @@ mod tests {
 
     #[test]
     fn rejects_undersized_and_oversized_ethernet_frames() {
-        assert_eq!(super::transmit(&[0; 13]), Err(super::VirtioNetError::InvalidFrameLength));
-        assert_eq!(super::transmit(&[0; 1515]), Err(super::VirtioNetError::InvalidFrameLength));
+        assert_eq!(
+            super::transmit(&[0; 13]),
+            Err(super::VirtioNetError::InvalidFrameLength)
+        );
+        assert_eq!(
+            super::transmit(&[0; 1515]),
+            Err(super::VirtioNetError::InvalidFrameLength)
+        );
     }
 }

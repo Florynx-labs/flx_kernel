@@ -31,7 +31,9 @@ pub enum MmuError {
 pub fn physical_address_bits() -> Result<u8, MmuError> {
     let value: u64;
     // SAFETY: ID_AA64MMFR0_EL1 is a read-only architectural feature register.
-    unsafe { asm!("mrs {v}, id_aa64mmfr0_el1", v = out(reg) value, options(nomem, nostack, preserves_flags)); }
+    unsafe {
+        asm!("mrs {v}, id_aa64mmfr0_el1", v = out(reg) value, options(nomem, nostack, preserves_flags));
+    }
     let encoding = (value & 0xf) as u8;
     match encoding {
         0 => Ok(32),
@@ -50,7 +52,9 @@ pub fn physical_address_bits() -> Result<u8, MmuError> {
 pub fn asid_bits() -> Result<u8, MmuError> {
     let value: u64;
     // SAFETY: ID_AA64MMFR0_EL1 is a read-only architectural feature register.
-    unsafe { asm!("mrs {v}, id_aa64mmfr0_el1", v = out(reg) value, options(nomem, nostack, preserves_flags)); }
+    unsafe {
+        asm!("mrs {v}, id_aa64mmfr0_el1", v = out(reg) value, options(nomem, nostack, preserves_flags));
+    }
     let encoding = ((value >> ASID_BITS_SHIFT) & ASID_BITS_MASK) as u8;
     match encoding {
         0 => Ok(8),
@@ -66,14 +70,26 @@ pub const MAIR_VALUE: u64 = 0x44_04_ff_00;
 /// IPS is selected from the CPU's advertised physical-address range.
 pub fn tcr_value() -> Result<u64, MmuError> {
     let ips = match physical_address_bits()? {
-        32 => 0, 36 => 1, 40 => 2, 42 => 3, 44 => 4, 48 => 5, 52 => 6,
+        32 => 0,
+        36 => 1,
+        40 => 2,
+        42 => 3,
+        44 => 4,
+        48 => 5,
+        52 => 6,
         other => return Err(MmuError::UnsupportedPhysicalAddressSize(other)),
     };
     // T0SZ/T1SZ=16; TG0=4K; SH0/SH1=Inner; ORGN/IRGN=WB RA/WA.
     Ok(16
-        | (1 << 8) | (1 << 10) | (3 << 12)
-        | (16 << 16) | (1 << 24) | (1 << 26) | (3 << 28)
-        | (2 << 30) | ((ips as u64) << 32))
+        | (1 << 8)
+        | (1 << 10)
+        | (3 << 12)
+        | (16 << 16)
+        | (1 << 24)
+        | (1 << 26)
+        | (3 << 28)
+        | (2 << 30)
+        | ((ips as u64) << 32))
 }
 
 /// Install translation-table roots and configure MAIR/TCR. This does not enable the MMU.
@@ -139,7 +155,15 @@ pub unsafe fn invalidate_page(virtual_address: u64) {
 /// Caller must coordinate all CPUs using the affected address spaces.
 pub unsafe fn invalidate_all() {
     // SAFETY: caller coordinates global address-space mutation.
-    unsafe { asm!("dsb ishst", "tlbi vmalle1is", "dsb ish", "isb", options(nostack, preserves_flags)); }
+    unsafe {
+        asm!(
+            "dsb ishst",
+            "tlbi vmalle1is",
+            "dsb ish",
+            "isb",
+            options(nostack, preserves_flags)
+        );
+    }
 }
 
 /// Invalidate every EL1 translation tagged with an ASID.
@@ -162,13 +186,24 @@ pub fn allocate_asid() -> Result<u16, MmuError> {
     for (word_index, word) in ASID_BITMAP.iter().enumerate().take(limit.div_ceil(64)) {
         let mut current = word.load(Ordering::Relaxed);
         loop {
-            let occupied = if word_index == 0 { current | 1 } else { current };
-            if occupied == u64::MAX { break; }
+            let occupied = if word_index == 0 {
+                current | 1
+            } else {
+                current
+            };
+            if occupied == u64::MAX {
+                break;
+            }
             let bit = (!occupied).trailing_zeros() as usize;
             let candidate = word_index * 64 + bit;
-            if candidate >= limit { break; }
+            if candidate >= limit {
+                break;
+            }
             match word.compare_exchange_weak(
-                current, current | (1u64 << bit), Ordering::AcqRel, Ordering::Relaxed
+                current,
+                current | (1u64 << bit),
+                Ordering::AcqRel,
+                Ordering::Relaxed,
             ) {
                 Ok(_) => return Ok(candidate as u16),
                 Err(actual) => current = actual,
@@ -183,13 +218,16 @@ pub fn allocate_asid() -> Result<u16, MmuError> {
 /// # Safety
 /// No CPU may still execute or access an address space carrying this ASID.
 pub unsafe fn free_asid(asid: u16) {
-    if asid == 0 { return; }
+    if asid == 0 {
+        return;
+    }
     // SAFETY: the caller guarantees the address space is no longer in use on any CPU.
-    unsafe { invalidate_asid(asid); }
+    unsafe {
+        invalidate_asid(asid);
+    }
     let index = asid as usize;
     ASID_BITMAP[index / 64].fetch_and(!(1u64 << (index % 64)), Ordering::AcqRel);
 }
-
 
 // -----------------------------------------------------------------------------
 // FLX-owned page-table tree. The register-level setup above is architecture-specific;
@@ -218,11 +256,36 @@ pub struct PageFlags {
 }
 
 impl PageFlags {
-    pub const KERNEL_RW: Self = Self { writable: true, executable: false, user: false, device: false };
-    pub const KERNEL_RX: Self = Self { writable: false, executable: true, user: false, device: false };
-    pub const USER_RW: Self = Self { writable: true, executable: false, user: true, device: false };
-    pub const USER_RX: Self = Self { writable: false, executable: true, user: true, device: false };
-    pub const DEVICE: Self = Self { writable: true, executable: false, user: false, device: true };
+    pub const KERNEL_RW: Self = Self {
+        writable: true,
+        executable: false,
+        user: false,
+        device: false,
+    };
+    pub const KERNEL_RX: Self = Self {
+        writable: false,
+        executable: true,
+        user: false,
+        device: false,
+    };
+    pub const USER_RW: Self = Self {
+        writable: true,
+        executable: false,
+        user: true,
+        device: false,
+    };
+    pub const USER_RX: Self = Self {
+        writable: false,
+        executable: true,
+        user: true,
+        device: false,
+    };
+    pub const DEVICE: Self = Self {
+        writable: true,
+        executable: false,
+        user: false,
+        device: true,
+    };
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -261,7 +324,11 @@ impl PageTable {
     /// writable, contiguous direct-map alias for every allocated physical page-table frame.
     pub unsafe fn new(physical_offset: u64, asid: u16) -> Result<Self, PageTableError> {
         let root = crate::mm::frame::alloc_frame().ok_or(PageTableError::OutOfFrames)?;
-        let table = Self { root_phys: root, physical_offset, asid };
+        let table = Self {
+            root_phys: root,
+            physical_offset,
+            asid,
+        };
         let pointer = match table.table_pointer(root) {
             Ok(pointer) => pointer,
             Err(error) => {
@@ -270,18 +337,26 @@ impl PageTable {
             }
         };
         // SAFETY: the direct-map contract guarantees a writable 4 KiB page for this frame.
-        unsafe { core::ptr::write_bytes(pointer, 0, PAGE_SIZE as usize); }
+        unsafe {
+            core::ptr::write_bytes(pointer, 0, PAGE_SIZE as usize);
+        }
         Ok(table)
     }
 
-    pub const fn root_physical(&self) -> u64 { self.root_phys }
-    pub const fn asid(&self) -> u16 { self.asid }
+    pub const fn root_physical(&self) -> u64 {
+        self.root_phys
+    }
+    pub const fn asid(&self) -> u16 {
+        self.asid
+    }
 
     fn table_pointer(&self, physical: u64) -> Result<*mut u64, PageTableError> {
         if physical & (PAGE_SIZE - 1) != 0 || physical & !OUTPUT_ADDRESS_MASK != 0 {
             return Err(PageTableError::InvalidTable);
         }
-        let virtual_address = self.physical_offset.checked_add(physical)
+        let virtual_address = self
+            .physical_offset
+            .checked_add(physical)
             .ok_or(PageTableError::AddressOverflow)?;
         Ok(virtual_address as *mut u64)
     }
@@ -292,21 +367,38 @@ impl PageTable {
     }
 
     fn leaf_descriptor(flags: PageFlags) -> Result<u64, PageTableError> {
-        if flags.device && flags.executable { return Err(PageTableError::DeviceExecutable); }
-        if flags.device && flags.user { return Err(PageTableError::InvalidFlags); }
+        if flags.device && flags.executable {
+            return Err(PageTableError::DeviceExecutable);
+        }
+        if flags.device && flags.user {
+            return Err(PageTableError::InvalidFlags);
+        }
         let attr_index = if flags.device { 0 } else { 1 };
-        let mut descriptor = DESC_VALID | DESC_TABLE_OR_PAGE
+        let mut descriptor = DESC_VALID
+            | DESC_TABLE_OR_PAGE
             | ((attr_index as u64) << ATTR_INDEX_SHIFT)
             | ACCESS_FLAG;
-        if !flags.device { descriptor |= SH_INNER; }
+        if !flags.device {
+            descriptor |= SH_INNER;
+        }
         let mut ap = 0u64;
-        if flags.user { ap |= 1; }
-        if !flags.writable { ap |= 2; }
+        if flags.user {
+            ap |= 1;
+        }
+        if !flags.writable {
+            ap |= 2;
+        }
         descriptor |= ap << AP_SHIFT;
-        if flags.user { descriptor |= NOT_GLOBAL; }
+        if flags.user {
+            descriptor |= NOT_GLOBAL;
+        }
         // Enforce W^X at the descriptor level for both privilege domains.
-        if !flags.executable || flags.user { descriptor |= PXN; }
-        if !flags.executable || !flags.user { descriptor |= UXN; }
+        if !flags.executable || flags.user {
+            descriptor |= PXN;
+        }
+        if !flags.executable || !flags.user {
+            descriptor |= UXN;
+        }
         Ok(descriptor)
     }
 
@@ -330,7 +422,9 @@ impl PageTable {
         if physical_address & !OUTPUT_ADDRESS_MASK != 0 {
             return Err(PageTableError::PhysicalAddressOutOfRange);
         }
-        if flags.writable && flags.executable { return Err(PageTableError::WritableExecutable); }
+        if flags.writable && flags.executable {
+            return Err(PageTableError::WritableExecutable);
+        }
         let leaf_bits = Self::leaf_descriptor(flags)?;
         let mut current_table = self.root_phys;
         let mut created: [(u64, usize, u64); 3] = [(0, 0, 0); 3];
@@ -364,9 +458,13 @@ impl PageTable {
                     }
                 };
                 // SAFETY: this newly allocated frame is owned by this page-table tree.
-                unsafe { core::ptr::write_bytes(child_pointer, 0, PAGE_SIZE as usize); }
+                unsafe {
+                    core::ptr::write_bytes(child_pointer, 0, PAGE_SIZE as usize);
+                }
                 // SAFETY: slot belongs to the current owned table.
-                unsafe { core::ptr::write_volatile(table.add(slot), child | DESC_TABLE_OR_PAGE); }
+                unsafe {
+                    core::ptr::write_volatile(table.add(slot), child | DESC_TABLE_OR_PAGE);
+                }
                 created[created_count] = (current_table, slot, child);
                 created_count += 1;
                 current_table = child;
@@ -408,7 +506,9 @@ impl PageTable {
         for (parent_phys, slot, child_phys) in created[..count].iter().rev().copied() {
             if let Ok(parent) = self.table_pointer(parent_phys) {
                 // SAFETY: rollback is called while the page-table mutation lock is held.
-                unsafe { core::ptr::write_volatile(parent.add(slot), 0); }
+                unsafe {
+                    core::ptr::write_volatile(parent.add(slot), 0);
+                }
             }
             let _ = crate::mm::frame::free_frame(child_phys);
         }
@@ -416,19 +516,29 @@ impl PageTable {
 
     /// Translate a lower-half virtual address through this table.
     pub fn translate(&self, virtual_address: u64) -> Result<Option<u64>, PageTableError> {
-        if virtual_address >= USER_LIMIT { return Err(PageTableError::AddressOutsideTtbr0); }
+        if virtual_address >= USER_LIMIT {
+            return Err(PageTableError::AddressOutsideTtbr0);
+        }
         let mut table_phys = self.root_phys;
         for level in 0..4 {
             let table = self.table_pointer(table_phys)?;
             let slot = Self::index(virtual_address, level);
             // SAFETY: table_phys is a validated page-table frame in this owned tree.
             let entry = unsafe { core::ptr::read_volatile(table.add(slot)) };
-            if entry & DESC_VALID == 0 { return Ok(None); }
-            if level == 3 {
-                if entry & 0b11 != DESC_TABLE_OR_PAGE { return Err(PageTableError::InvalidTable); }
-                return Ok(Some((entry & OUTPUT_ADDRESS_MASK) | (virtual_address & (PAGE_SIZE - 1))));
+            if entry & DESC_VALID == 0 {
+                return Ok(None);
             }
-            if entry & 0b11 != DESC_TABLE_OR_PAGE { return Err(PageTableError::BlockConflict); }
+            if level == 3 {
+                if entry & 0b11 != DESC_TABLE_OR_PAGE {
+                    return Err(PageTableError::InvalidTable);
+                }
+                return Ok(Some(
+                    (entry & OUTPUT_ADDRESS_MASK) | (virtual_address & (PAGE_SIZE - 1)),
+                ));
+            }
+            if entry & 0b11 != DESC_TABLE_OR_PAGE {
+                return Err(PageTableError::BlockConflict);
+            }
             table_phys = entry & OUTPUT_ADDRESS_MASK;
         }
         Err(PageTableError::InvalidTable)
@@ -440,8 +550,12 @@ impl PageTable {
     /// The caller must ensure no remote CPU can use the old translation before table pages are
     /// reclaimed. The mapped data frame is returned to the caller and is not freed here.
     pub unsafe fn unmap_page(&mut self, virtual_address: u64) -> Result<u64, PageTableError> {
-        if virtual_address & (PAGE_SIZE - 1) != 0 { return Err(PageTableError::UnalignedAddress); }
-        if virtual_address >= USER_LIMIT { return Err(PageTableError::AddressOutsideTtbr0); }
+        if virtual_address & (PAGE_SIZE - 1) != 0 {
+            return Err(PageTableError::UnalignedAddress);
+        }
+        if virtual_address >= USER_LIMIT {
+            return Err(PageTableError::AddressOutsideTtbr0);
+        }
         let mut tables = [0u64; 4];
         let mut slots = [0usize; 4];
         tables[0] = self.root_phys;
@@ -453,17 +567,27 @@ impl PageTable {
             tables[level] = current;
             // SAFETY: current is a table in the owned tree.
             let entry = unsafe { core::ptr::read_volatile(table.add(slot)) };
-            if entry & DESC_VALID == 0 { return Err(PageTableError::NotMapped); }
+            if entry & DESC_VALID == 0 {
+                return Err(PageTableError::NotMapped);
+            }
             if level < 3 {
-                if entry & 0b11 != DESC_TABLE_OR_PAGE { return Err(PageTableError::BlockConflict); }
+                if entry & 0b11 != DESC_TABLE_OR_PAGE {
+                    return Err(PageTableError::BlockConflict);
+                }
                 current = entry & OUTPUT_ADDRESS_MASK;
             } else {
-                if entry & 0b11 != DESC_TABLE_OR_PAGE { return Err(PageTableError::InvalidTable); }
+                if entry & 0b11 != DESC_TABLE_OR_PAGE {
+                    return Err(PageTableError::InvalidTable);
+                }
                 let physical = entry & OUTPUT_ADDRESS_MASK;
                 // SAFETY: leaf belongs to this owned tree.
-                unsafe { core::ptr::write_volatile(table.add(slot), 0); }
+                unsafe {
+                    core::ptr::write_volatile(table.add(slot), 0);
+                }
                 // Complete local invalidation before reclaiming any now-empty table page.
-                unsafe { invalidate_page(virtual_address); }
+                unsafe {
+                    invalidate_page(virtual_address);
+                }
                 for child_level in (1..=3).rev() {
                     let child_phys = tables[child_level];
                     let child = self.table_pointer(child_phys)?;
@@ -475,10 +599,14 @@ impl PageTable {
                             break;
                         }
                     }
-                    if !empty { break; }
+                    if !empty {
+                        break;
+                    }
                     let parent = self.table_pointer(tables[child_level - 1])?;
                     // SAFETY: parent slot points at the now-empty child table.
-                    unsafe { core::ptr::write_volatile(parent.add(slots[child_level - 1]), 0); }
+                    unsafe {
+                        core::ptr::write_volatile(parent.add(slots[child_level - 1]), 0);
+                    }
                     crate::mm::frame::free_frame(child_phys)
                         .map_err(|_| PageTableError::InvalidTable)?;
                 }
@@ -515,14 +643,20 @@ impl PageTable {
     /// # Safety
     /// No CPU may have this address space active and no page-table reader may be concurrent.
     pub unsafe fn destroy(self) -> Result<(), PageTableError> {
-        unsafe fn free_tree(table: &PageTable, physical: u64, level: usize) -> Result<(), PageTableError> {
+        unsafe fn free_tree(
+            table: &PageTable,
+            physical: u64,
+            level: usize,
+        ) -> Result<(), PageTableError> {
             let pointer = table.table_pointer(physical)?;
             if level < 3 {
                 for index in 0..ENTRY_COUNT {
                     // SAFETY: this page belongs to the page-table tree being destroyed.
                     let entry = unsafe { core::ptr::read_volatile(pointer.add(index)) };
                     if entry & DESC_VALID != 0 && entry & 0b11 == DESC_TABLE_OR_PAGE {
-                        unsafe { free_tree(table, entry & OUTPUT_ADDRESS_MASK, level + 1)?; }
+                        unsafe {
+                            free_tree(table, entry & OUTPUT_ADDRESS_MASK, level + 1)?;
+                        }
                     }
                 }
             }

@@ -76,9 +76,7 @@ pub fn parse_udp_ipv4_frame(frame: &[u8]) -> Result<Option<UdpIpv4Packet<'_>>, P
     let source_ip = [ip[12], ip[13], ip[14], ip[15]];
     let destination_ip = [ip[16], ip[17], ip[18], ip[19]];
     let udp_checksum = read_u16(udp, 6);
-    if udp_checksum != 0
-        && !udp_checksum_valid(source_ip, destination_ip, udp)
-    {
+    if udp_checksum != 0 && !udp_checksum_valid(source_ip, destination_ip, udp) {
         return Err(PacketError::InvalidUdpChecksum);
     }
 
@@ -146,7 +144,11 @@ pub fn build_udp_ipv4_frame(
     write_u16(output, udp + 4, udp_len as u16);
     output[udp + UDP_HEADER_LEN..udp + udp_len].copy_from_slice(payload);
     let checksum = udp_checksum(source_ip, destination_ip, &output[udp..udp + udp_len]);
-    write_u16(output, udp + 6, if checksum == 0 { 0xffff } else { checksum });
+    write_u16(
+        output,
+        udp + 6,
+        if checksum == 0 { 0xffff } else { checksum },
+    );
     Ok(frame_len)
 }
 
@@ -242,18 +244,27 @@ mod tests {
     #[test]
     fn rejects_truncated_fragmented_and_corrupt_packets() {
         let (frame, length) = fixture();
-        assert_eq!(parse_udp_ipv4_frame(&frame[..13]), Err(PacketError::Truncated));
+        assert_eq!(
+            parse_udp_ipv4_frame(&frame[..13]),
+            Err(PacketError::Truncated)
+        );
 
         let mut fragmented = frame;
         fragmented[20..22].copy_from_slice(&0x2000u16.to_be_bytes());
         fragmented[24..26].fill(0);
         let checksum = internet_checksum(&fragmented[14..34]);
         write_u16(&mut fragmented, 24, checksum);
-        assert_eq!(parse_udp_ipv4_frame(&fragmented[..length]), Err(PacketError::FragmentedIpv4));
+        assert_eq!(
+            parse_udp_ipv4_frame(&fragmented[..length]),
+            Err(PacketError::FragmentedIpv4)
+        );
 
         let mut corrupt = frame;
         corrupt[40] ^= 0x80;
-        assert_eq!(parse_udp_ipv4_frame(&corrupt[..length]), Err(PacketError::InvalidUdpChecksum));
+        assert_eq!(
+            parse_udp_ipv4_frame(&corrupt[..length]),
+            Err(PacketError::InvalidUdpChecksum)
+        );
     }
 
     #[test]

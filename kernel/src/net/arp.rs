@@ -35,11 +35,7 @@ pub fn parse_ethernet_arp(frame: &[u8]) -> Result<Option<ArpPacket>, ArpError> {
         return Err(ArpError::Truncated);
     }
     let arp = &frame[ETHERNET_HEADER_LEN..ETHERNET_HEADER_LEN + ARP_PACKET_LEN];
-    if read_u16(arp, 0) != 1
-        || read_u16(arp, 2) != ETHERTYPE_IPV4
-        || arp[4] != 6
-        || arp[5] != 4
-    {
+    if read_u16(arp, 0) != 1 || read_u16(arp, 2) != ETHERTYPE_IPV4 || arp[4] != 6 || arp[5] != 4 {
         return Err(ArpError::UnsupportedAddressFormat);
     }
     let operation = read_u16(arp, 6);
@@ -66,7 +62,9 @@ pub fn build_request(
     sender_ip: [u8; 4],
     target_ip: [u8; 4],
 ) -> Result<usize, ArpError> {
-    build_packet(output, 1, sender_mac, sender_ip, [0; 6], target_ip, [0xff; 6])
+    build_packet(
+        output, 1, sender_mac, sender_ip, [0; 6], target_ip, [0xff; 6],
+    )
 }
 
 /// Builds a unicast ARP reply for the sender of a parsed request.
@@ -77,7 +75,9 @@ pub fn build_reply(
     target_mac: [u8; 6],
     target_ip: [u8; 4],
 ) -> Result<usize, ArpError> {
-    build_packet(output, 2, sender_mac, sender_ip, target_mac, target_ip, target_mac)
+    build_packet(
+        output, 2, sender_mac, sender_ip, target_mac, target_ip, target_mac,
+    )
 }
 
 fn build_packet(

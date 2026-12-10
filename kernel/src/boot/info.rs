@@ -7,9 +7,15 @@ use crate::mm::{frame::FrameMemoryRegion, mapper::PhysicalMemoryMapper};
 
 /// Adapt the bootloader descriptor to the architecture-neutral frame allocator contract.
 impl FrameMemoryRegion for MemoryRegion {
-    fn start(&self) -> u64 { self.start }
-    fn end(&self) -> u64 { self.end }
-    fn is_usable(&self) -> bool { self.kind == MemoryRegionKind::Usable }
+    fn start(&self) -> u64 {
+        self.start
+    }
+    fn end(&self) -> u64 {
+        self.end
+    }
+    fn is_usable(&self) -> bool {
+        self.kind == MemoryRegionKind::Usable
+    }
 }
 
 /// Adapter for the UEFI bootloader's dynamic linear physical-memory mapping.
@@ -80,8 +86,7 @@ impl<'a> KernelBootInfo<'a> {
                     summary.usable_bytes = summary.usable_bytes.saturating_add(size);
                 }
                 MemoryRegionKind::Bootloader => {
-                    summary.bootloader_bytes =
-                        summary.bootloader_bytes.saturating_add(size);
+                    summary.bootloader_bytes = summary.bootloader_bytes.saturating_add(size);
                 }
                 _ => {
                     summary.reserved_bytes = summary.reserved_bytes.saturating_add(size);

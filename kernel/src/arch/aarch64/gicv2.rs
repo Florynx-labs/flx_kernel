@@ -38,9 +38,17 @@ impl GicV2 {
     ///
     /// # Safety
     /// Both addresses must be mapped as Device memory and remain mapped while this handle lives.
-    pub unsafe fn from_mapped_bases(distributor: usize, cpu_interface: usize) -> Result<Self, Error> {
-        if distributor == 0 || cpu_interface == 0 { return Err(Error::InvalidBase); }
-        Ok(Self { distributor, cpu_interface })
+    pub unsafe fn from_mapped_bases(
+        distributor: usize,
+        cpu_interface: usize,
+    ) -> Result<Self, Error> {
+        if distributor == 0 || cpu_interface == 0 {
+            return Err(Error::InvalidBase);
+        }
+        Ok(Self {
+            distributor,
+            cpu_interface,
+        })
     }
 
     #[inline]
@@ -81,12 +89,17 @@ impl GicV2 {
     /// # Safety
     /// The distributor must be initialized and the ID must be implemented by this GIC.
     pub unsafe fn enable_interrupt(&self, id: u32, priority: u8) -> Result<(), Error> {
-        if id >= MAX_INTERRUPT_ID { return Err(Error::InvalidInterruptId); }
+        if id >= MAX_INTERRUPT_ID {
+            return Err(Error::InvalidInterruptId);
+        }
         let bank = (id / 32) as usize;
         let bit = 1u32 << (id % 32);
         unsafe {
-            Self::write(self.distributor, GICD_IGROUPR + bank * 4,
-                Self::read(self.distributor, GICD_IGROUPR + bank * 4) | bit);
+            Self::write(
+                self.distributor,
+                GICD_IGROUPR + bank * 4,
+                Self::read(self.distributor, GICD_IGROUPR + bank * 4) | bit,
+            );
             let priority_address = self.distributor + GICD_IPRIORITYR + id as usize;
             write_volatile(priority_address as *mut u8, priority);
             Self::write(self.distributor, GICD_ISENABLER + bank * 4, bit);
@@ -100,7 +113,9 @@ impl GicV2 {
     /// # Safety
     /// The distributor must be initialized.
     pub unsafe fn disable_interrupt(&self, id: u32) -> Result<(), Error> {
-        if id >= MAX_INTERRUPT_ID { return Err(Error::InvalidInterruptId); }
+        if id >= MAX_INTERRUPT_ID {
+            return Err(Error::InvalidInterruptId);
+        }
         let bank = (id / 32) as usize;
         let bit = 1u32 << (id % 32);
         unsafe {
@@ -130,6 +145,10 @@ impl GicV2 {
         }
     }
 
-    pub fn interrupt_id(token: u32) -> u32 { token & 0x3ff }
-    pub fn is_spurious(token: u32) -> bool { Self::interrupt_id(token) >= 1020 }
+    pub fn interrupt_id(token: u32) -> u32 {
+        token & 0x3ff
+    }
+    pub fn is_spurious(token: u32) -> bool {
+        Self::interrupt_id(token) >= 1020
+    }
 }

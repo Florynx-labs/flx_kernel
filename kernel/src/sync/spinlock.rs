@@ -3,11 +3,11 @@
 //! Low-level mutual exclusion without heap allocation or OS thread scheduling.
 //! Architecture-specific interrupt instructions are reached only through the arch facade.
 
+use crate::arch;
 use core::cell::UnsafeCell;
 use core::hint::spin_loop;
 use core::ops::{Deref, DerefMut};
 use core::sync::atomic::{AtomicBool, Ordering};
-use crate::arch;
 
 pub struct Spinlock<T: ?Sized> {
     locked: AtomicBool,
@@ -18,9 +18,14 @@ unsafe impl<T: ?Sized + Send> Sync for Spinlock<T> {}
 
 impl<T> Spinlock<T> {
     pub const fn new(data: T) -> Self {
-        Self { locked: AtomicBool::new(false), data: UnsafeCell::new(data) }
+        Self {
+            locked: AtomicBool::new(false),
+            data: UnsafeCell::new(data),
+        }
     }
-    pub fn into_inner(self) -> T { self.data.into_inner() }
+    pub fn into_inner(self) -> T {
+        self.data.into_inner()
+    }
 }
 
 impl<T: ?Sized> Spinlock<T> {
@@ -29,10 +34,19 @@ impl<T: ?Sized> Spinlock<T> {
     pub fn lock(&self) -> SpinlockGuard<'_, T> {
         let irq_was_enabled = arch::local_interrupts_enabled();
         arch::disable_local_interrupts();
-        while self.locked.compare_exchange_weak(false, true, Ordering::Acquire, Ordering::Relaxed).is_err() {
-            while self.is_locked() { spin_loop(); }
+        while self
+            .locked
+            .compare_exchange_weak(false, true, Ordering::Acquire, Ordering::Relaxed)
+            .is_err()
+        {
+            while self.is_locked() {
+                spin_loop();
+            }
         }
-        SpinlockGuard { lock: self, irq_was_enabled }
+        SpinlockGuard {
+            lock: self,
+            irq_was_enabled,
+        }
     }
 
     /// Acquires the lock without querying or changing local interrupt state.
@@ -44,29 +58,51 @@ impl<T: ?Sized> Spinlock<T> {
     #[inline]
     pub unsafe fn lock_with_interrupts_disabled(&self) -> SpinlockGuard<'_, T> {
         debug_assert!(!arch::local_interrupts_enabled());
-        while self.locked.compare_exchange_weak(false, true, Ordering::Acquire, Ordering::Relaxed).is_err() {
-            while self.is_locked() { spin_loop(); }
+        while self
+            .locked
+            .compare_exchange_weak(false, true, Ordering::Acquire, Ordering::Relaxed)
+            .is_err()
+        {
+            while self.is_locked() {
+                spin_loop();
+            }
         }
-        SpinlockGuard { lock: self, irq_was_enabled: false }
+        SpinlockGuard {
+            lock: self,
+            irq_was_enabled: false,
+        }
     }
 
     pub fn try_lock(&self) -> Option<SpinlockGuard<'_, T>> {
         let irq_was_enabled = arch::local_interrupts_enabled();
         arch::disable_local_interrupts();
-        if self.locked.compare_exchange(false, true, Ordering::Acquire, Ordering::Relaxed).is_ok() {
-            Some(SpinlockGuard { lock: self, irq_was_enabled })
+        if self
+            .locked
+            .compare_exchange(false, true, Ordering::Acquire, Ordering::Relaxed)
+            .is_ok()
+        {
+            Some(SpinlockGuard {
+                lock: self,
+                irq_was_enabled,
+            })
         } else {
-            if irq_was_enabled { arch::enable_local_interrupts(); }
+            if irq_was_enabled {
+                arch::enable_local_interrupts();
+            }
             None
         }
     }
 
     #[inline]
-    pub fn is_locked(&self) -> bool { self.locked.load(Ordering::Relaxed) }
+    pub fn is_locked(&self) -> bool {
+        self.locked.load(Ordering::Relaxed)
+    }
 
     /// # Safety
     /// Can violate mutual exclusion if another context currently holds the lock.
-    pub unsafe fn force_unlock(&self) { self.locked.store(false, Ordering::Release); }
+    pub unsafe fn force_unlock(&self) {
+        self.locked.store(false, Ordering::Release);
+    }
 }
 
 pub struct SpinlockGuard<'a, T: ?Sized> {
@@ -89,6 +125,8 @@ impl<T: ?Sized> DerefMut for SpinlockGuard<'_, T> {
 impl<T: ?Sized> Drop for SpinlockGuard<'_, T> {
     fn drop(&mut self) {
         self.lock.locked.store(false, Ordering::Release);
-        if self.irq_was_enabled { arch::enable_local_interrupts(); }
+        if self.irq_was_enabled {
+            arch::enable_local_interrupts();
+        }
     }
 }

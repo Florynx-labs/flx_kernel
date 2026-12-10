@@ -31,12 +31,15 @@ pub enum UserModeError {
 pub fn prepare_kernel_stack(space: &mut AddressSpace) -> Result<(), UserModeError> {
     let base = core::ptr::addr_of_mut!(USER_TASK_KERNEL_STACK) as u64;
     let first = base & !(4096 - 1);
-    let end = base.checked_add(KERNEL_INTERRUPT_STACK_SIZE as u64)
+    let end = base
+        .checked_add(KERNEL_INTERRUPT_STACK_SIZE as u64)
         .ok_or(UserModeError::InvalidEntry)?;
     let limit = end.checked_add(4095).ok_or(UserModeError::InvalidEntry)? & !(4096 - 1);
     let mut page = first;
     while page < limit {
-        space.ensure_kernel_mapping(page).map_err(UserModeError::Paging)?;
+        space
+            .ensure_kernel_mapping(page)
+            .map_err(UserModeError::Paging)?;
         page += 4096;
     }
     Ok(())
@@ -71,8 +74,10 @@ pub fn prepare_user_stack(space: &mut AddressSpace) -> Result<u64, UserModeError
 /// This prototype supports one user task on the boot CPU only.
 pub unsafe fn enter_user_mode(root_phys: u64, entry: u64, user_stack: u64) -> ! {
     if root_phys & 0xFFF != 0
-        || entry < 0x1_0000 || entry >= 0x0000_8000_0000_0000
-        || user_stack < 0x1_0000 || user_stack >= 0x0000_8000_0000_0000
+        || entry < 0x1_0000
+        || entry >= 0x0000_8000_0000_0000
+        || user_stack < 0x1_0000
+        || user_stack >= 0x0000_8000_0000_0000
         || user_stack & 0xF != 0
     {
         crate::kerror!("Refusing invalid Ring 3 entry/stack");
@@ -83,7 +88,9 @@ pub unsafe fn enter_user_mode(root_phys: u64, entry: u64, user_stack: u64) -> ! 
     let kernel_stack_top =
         core::ptr::addr_of_mut!(USER_TASK_KERNEL_STACK) as u64 + KERNEL_INTERRUPT_STACK_SIZE as u64;
     // SAFETY: stack is valid, mapped, aligned, and remains alive permanently.
-    unsafe { gdt::set_kernel_stack_top(kernel_stack_top); }
+    unsafe {
+        gdt::set_kernel_stack_top(kernel_stack_top);
+    }
 
     const USER_RFLAGS: u64 = 0x202;
     unsafe {
