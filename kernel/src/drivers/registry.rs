@@ -58,7 +58,10 @@ mod tests {
         assert_eq!(DRIVERS.len(), 3);
         for (index, entry) in DRIVERS.iter().enumerate() {
             assert!(DRIVERS[index + 1..].iter().all(|other| other.id != entry.id));
-            assert_eq!(entry.vendor_id, VIRTIO_VENDOR_ID);
+            assert!(entry.matches.iter().all(|rule| {
+                rule.bus == crate::drivers::bus::DeviceBus::Pci
+                    && rule.vendor_id == Some(VIRTIO_VENDOR_ID)
+            }));
         }
 
         let rng = PciDevice {
@@ -161,10 +164,16 @@ fn collect_matches(
 }
 
 fn matching_driver(device: &PciDevice) -> Option<DriverId> {
-    DRIVERS
-        .iter()
-        .find(|entry| {
-            device.vendor_id == entry.vendor_id && device.device_id == entry.device_id
-        })
-        .map(|entry| entry.id)
+    let identity = DeviceIdentity::pci(
+        device.vendor_id,
+        device.device_id,
+        device.class_code,
+        device.subclass,
+    );
+    match find_driver(&DRIVERS, &identity)?.id {
+        value if value == DriverId::VirtioBlockLegacy as u16 => Some(DriverId::VirtioBlockLegacy),
+        value if value == DriverId::VirtioNetLegacy as u16 => Some(DriverId::VirtioNetLegacy),
+        value if value == DriverId::VirtioRngLegacy as u16 => Some(DriverId::VirtioRngLegacy),
+        _ => None,
+    }
 }
