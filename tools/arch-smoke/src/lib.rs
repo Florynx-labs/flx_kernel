@@ -30,3 +30,20 @@ pub mod arch {
 // accidental x86-only dependencies in common synchronization code.
 #[path = "../../../kernel/src/sync/spinlock.rs"]
 pub mod spinlock;
+
+#[path = "../../../kernel/src/boot/dtb.rs"]
+pub mod dtb;
+pub mod boot {
+    pub use crate::dtb;
+}
+pub mod sync {
+    pub use crate::spinlock::Spinlock;
+}
+#[path = "../../../kernel/src/mm/mapper.rs"]
+pub mod mapper;
+#[path = "../../../kernel/src/mm/frame.rs"]
+pub mod frame;
+
+pub mod mm {
+    pub use crate::{frame, mapper};
+}
