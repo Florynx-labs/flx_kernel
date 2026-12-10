@@ -509,6 +509,10 @@ mod tests {
 
     #[test]
     fn decodes_root_bus_register_ranges_without_truncating_64_bit_addresses() {
+        let strings = b"#address-cells\0#size-cells\0compatible\0reg\0";
+        let size_cells_name = b"#address-cells\0".len() as u32;
+        let compatible_name = b"#address-cells\0#size-cells\0".len() as u32;
+        let reg_name = b"#address-cells\0#size-cells\0compatible\0".len() as u32;
         let mut structure = Vec::new();
         structure.extend_from_slice(&1u32.to_be_bytes());
         structure.extend_from_slice(&[0, 0, 0, 0]);
@@ -520,25 +524,24 @@ mod tests {
         // Root #size-cells = 2.
         structure.extend_from_slice(&3u32.to_be_bytes());
         structure.extend_from_slice(&4u32.to_be_bytes());
-        structure.extend_from_slice(&15u32.to_be_bytes());
+        structure.extend_from_slice(&size_cells_name.to_be_bytes());
         structure.extend_from_slice(&2u32.to_be_bytes());
         structure.extend_from_slice(&1u32.to_be_bytes());
-        structure.extend_from_slice(b"intc@108000000\\0");
+        structure.extend_from_slice(b"intc@108000000\0");
         while structure.len() % 4 != 0 { structure.push(0); }
         structure.extend_from_slice(&3u32.to_be_bytes());
         structure.extend_from_slice(&11u32.to_be_bytes());
-        structure.extend_from_slice(&27u32.to_be_bytes());
-        structure.extend_from_slice(b"arm,gic-v3\\0");
+        structure.extend_from_slice(&compatible_name.to_be_bytes());
+        structure.extend_from_slice(b"arm,gic-v3\0");
         while structure.len() % 4 != 0 { structure.push(0); }
         structure.extend_from_slice(&3u32.to_be_bytes());
         structure.extend_from_slice(&16u32.to_be_bytes());
-        structure.extend_from_slice(&38u32.to_be_bytes());
+        structure.extend_from_slice(&reg_name.to_be_bytes());
         structure.extend_from_slice(&0x0000_0001_0800_0000u64.to_be_bytes());
         structure.extend_from_slice(&0x0000_0000_0001_0000u64.to_be_bytes());
         structure.extend_from_slice(&2u32.to_be_bytes());
         structure.extend_from_slice(&2u32.to_be_bytes());
         structure.extend_from_slice(&9u32.to_be_bytes());
-        let strings = b"#address-cells\\0#size-cells\\0compatible\\0reg\\0";
         let tree = blob(&structure, strings, &[0u8; 16]);
         let parsed = DeviceTree::parse(&tree).unwrap();
         let ranges = parsed.compatible_register_ranges("arm,gic-v3").unwrap().collect::<Vec<_>>();
