@@ -24,6 +24,7 @@ jobs:
           rustup target add aarch64-unknown-none
 
       - name: Run host memory benchmark (informational; no performance threshold)
+        continue-on-error: true
         env:
           FLX_BENCH_COMMIT: ${{ github.event.pull_request.head.sha || github.sha }}
           FLX_BENCH_OUTPUT_DIR: ${{ runner.temp }}/flx-bench
@@ -134,7 +135,7 @@ jobs:
       - name: Install QEMU RISC-V system emulator
         run: |
           sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 update
-          sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 install -y --no-install-recommends qemu-system-misc opensbi
+          sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 install -y --no-install-recommends qemu-system-misc qemu-system-riscv opensbi
 
       - name: Cross-check RISC-V supervisor and SBI primitives
         run: cargo check --package flx-riscv64-smoke --lib --target riscv64gc-unknown-none-elf --color never

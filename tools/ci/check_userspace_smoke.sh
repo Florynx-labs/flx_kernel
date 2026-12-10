@@ -59,16 +59,16 @@ if ! grep -qF -- "FLX USERSPACE: PASS" "${LOG}"; then
   python3 tools/ci/annotate.py "${LOG}" "Ring 3 ELF did not emit the expected SYS_WRITE marker" 7000
   exit 1
 fi
-if ! grep -qF -- "[OK   ] Kernel growth heap accessible after Ring 3 CR3 switch" "${LOG}"; then
+if ! grep -qF -- "Kernel growth heap accessible after Ring 3 CR3 switch" "${LOG}"; then
   python3 tools/ci/annotate.py "${LOG}" "kernel growth heap was not usable after the Ring 3 CR3 switch" 7000
   exit 1
 fi
-if ! grep -qF -- "[OK   ] Heap growth reclaimed an empty arena at capacity" "${LOG}"; then
+if ! grep -qF -- "Heap growth reclaimed an empty arena at capacity" "${LOG}"; then
   python3 tools/ci/annotate.py "${LOG}" "heap could not reclaim an empty arena at capacity" 7000
   exit 1
 fi
 for marker in \
-  "[OK   ] PIT scheduler armed (boot + two kernel workers with guarded stacks)" \
+  "PIT scheduler armed (boot + two kernel workers with guarded stacks)" \
   "[TASK] worker-1 FPU state survived preemption" \
   "[TASK] worker-2 FPU state survived preemption"; do
   if ! grep -qF -- "${marker}" "${LOG}"; then

@@ -11,6 +11,17 @@ use core::ptr::{read_volatile, write_volatile};
 // Compile the production AArch64 CPU contract and primitives into the firmware image.
 #[path = "../../../kernel/src/arch/interface.rs"]
 pub mod arch_interface;
+
+// This UEFI-only smoke binary validates privileged AArch64 code before the production
+// frame allocator is wired into the ARM64 kernel entry. These stubs are compile-only and
+// are never called by the smoke path.
+pub mod mm {
+    pub mod frame {
+        pub fn alloc_frame() -> Option<u64> { None }
+        pub fn free_frame(_physical: u64) -> Result<(), ()> { Err(()) }
+    }
+}
+
 #[path = "../../../kernel/src/arch/aarch64/mod.rs"]
 pub mod arch_aarch64;
 
