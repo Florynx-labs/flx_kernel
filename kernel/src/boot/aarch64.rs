@@ -1,6 +1,7 @@
 //! AArch64 firmware handoff adapters.
-use crate::arch::aarch64::psci;
+use crate::arch::aarch64::{gic::GicV3MmioBases, psci};
 use crate::boot::dtb::{DeviceTree, DtbError, RegisterRange};
+use core::ptr::NonNull;
 
 /// Physical GICv3 register windows discovered from the firmware device tree.
 ///
@@ -19,6 +20,44 @@ pub enum GicDiscoveryError {
     MissingRedistributor,
     UnsupportedAdditionalRegion,
     InvalidRegisterWindow,
+    MappingFailed,
+}
+
+/// Platform contract for mapping physical MMIO windows into the kernel virtual address space.
+///
+/// # Safety
+/// Implementations must return a stable, writable mapping of exactly the requested device
+/// range, using Device memory attributes (never Normal cacheable RAM attributes). The mapping
+/// must remain valid for the lifetime of every driver that retains the returned address.
+pub unsafe trait DeviceMmioMapper {
+    fn map_device(&self, physical_address: u64, size: usize) -> Option<NonNull<u8>>;
+}
+
+/// Map discovered GICv3 physical windows and produce the virtual bases consumed by the driver.
+///
+/// The mapper implementation owns page-table construction, memory attributes and mapping
+/// lifetime. This adapter only validates representability and alignment before exposing bases.
+pub fn map_gicv3_mmio<M: DeviceMmioMapper>(
+    ranges: GicV3PhysicalRanges,
+    mapper: &M,
+) -> Result<GicV3MmioBases, GicDiscoveryError> {
+    let distributor_size = usize::try_from(ranges.distributor.size)
+        .map_err(|_| GicDiscoveryError::MappingFailed)?;
+    let redistributor_size = usize::try_from(ranges.redistributor.size)
+        .map_err(|_| GicDiscoveryError::MappingFailed)?;
+    let distributor = mapper
+        .map_device(ranges.distributor.address, distributor_size)
+        .ok_or(GicDiscoveryError::MappingFailed)?;
+    let redistributor = mapper
+        .map_device(ranges.redistributor.address, redistributor_size)
+        .ok_or(GicDiscoveryError::MappingFailed)?;
+    if distributor.as_ptr() as usize & 3 != 0 || redistributor.as_ptr() as usize & 3 != 0 {
+        return Err(GicDiscoveryError::MappingFailed);
+    }
+    Ok(GicV3MmioBases {
+        distributor: distributor.as_ptr() as usize,
+        redistributor: redistributor.as_ptr() as usize,
+    })
 }
 
 /// Discover the standard two-window GICv3 layout on the root physical bus.
