@@ -523,12 +523,12 @@ mod tests {
         structure.extend_from_slice(&15u32.to_be_bytes());
         structure.extend_from_slice(&2u32.to_be_bytes());
         structure.extend_from_slice(&1u32.to_be_bytes());
-        structure.extend_from_slice(b"intc@108000000\\0");
+        structure.extend_from_slice(b"intc@108000000\0");
         while structure.len() % 4 != 0 { structure.push(0); }
         structure.extend_from_slice(&3u32.to_be_bytes());
         structure.extend_from_slice(&11u32.to_be_bytes());
         structure.extend_from_slice(&27u32.to_be_bytes());
-        structure.extend_from_slice(b"arm,gic-v3\\0");
+        structure.extend_from_slice(b"arm,gic-v3\0");
         while structure.len() % 4 != 0 { structure.push(0); }
         structure.extend_from_slice(&3u32.to_be_bytes());
         structure.extend_from_slice(&16u32.to_be_bytes());
@@ -538,7 +538,7 @@ mod tests {
         structure.extend_from_slice(&2u32.to_be_bytes());
         structure.extend_from_slice(&2u32.to_be_bytes());
         structure.extend_from_slice(&9u32.to_be_bytes());
-        let strings = b"#address-cells\\0#size-cells\\0compatible\\0reg\\0";
+        let strings = b"#address-cells\0#size-cells\0compatible\0reg\0";
         let tree = blob(&structure, strings, &[0u8; 16]);
         let parsed = DeviceTree::parse(&tree).unwrap();
         let ranges = parsed.compatible_register_ranges("arm,gic-v3").unwrap().collect::<Vec<_>>();
