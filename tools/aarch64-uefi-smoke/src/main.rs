@@ -5,6 +5,7 @@
 // This deliberately does not claim to initialize the full FLX kernel subsystems.
 
 use core::ffi::c_void;
+use core::mem::size_of;
 use core::panic::PanicInfo;
 use core::ptr::{read_volatile, write_volatile};
 
@@ -17,17 +18,31 @@ pub mod arch_interface;
 // are never called by the smoke path.
 pub mod mm {
     pub mod frame {
-        pub fn alloc_frame() -> Option<u64> { None }
-        pub fn free_frame(_physical: u64) -> Result<(), ()> { Err(()) }
+        pub fn alloc_frame() -> Option<u64> {
+            None
+        }
+        pub fn free_frame(_physical: u64) -> Result<(), ()> {
+            Err(())
+        }
     }
 }
 
 #[path = "../../../kernel/src/arch/aarch64/mod.rs"]
 pub mod arch_aarch64;
 
+#[path = "../../../kernel/src/boot/aarch64.rs"]
+pub mod boot_aarch64;
+#[path = "../../../kernel/src/boot/dtb.rs"]
+pub mod dtb;
+
 pub mod arch {
     pub use crate::arch_aarch64 as aarch64;
     pub use crate::arch_interface as interface;
+}
+
+pub mod boot {
+    pub use crate::boot_aarch64 as aarch64;
+    pub use crate::dtb;
 }
 
 use arch::interface::CpuArchitecture;
@@ -40,6 +55,99 @@ const UARTFBRD: usize = PL011_BASE + 0x28;
 const UARTLCR_H: usize = PL011_BASE + 0x2c;
 const UARTCR: usize = PL011_BASE + 0x30;
 const UARTICR: usize = PL011_BASE + 0x44;
+
+const EFI_DTB_TABLE_GUID: EfiGuid = EfiGuid {
+    data1: 0xb1b6_21d5,
+    data2: 0xf19c,
+    data3: 0x41a5,
+    data4: [0x83, 0x0b, 0xd9, 0x15, 0x2c, 0x69, 0xaa, 0xe0],
+};
+
+#[repr(C)]
+struct EfiTableHeader {
+    signature: u64,
+    revision: u32,
+    header_size: u32,
+    crc32: u32,
+    reserved: u32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct EfiGuid {
+    data1: u32,
+    data2: u16,
+    data3: u16,
+    data4: [u8; 8],
+}
+
+#[repr(C)]
+struct EfiConfigurationTable {
+    vendor_guid: EfiGuid,
+    vendor_table: *const c_void,
+}
+
+#[repr(C)]
+struct EfiSystemTable {
+    header: EfiTableHeader,
+    firmware_vendor: *const u16,
+    firmware_revision: u32,
+    _alignment_padding: u32,
+    console_in_handle: *mut c_void,
+    console_in: *mut c_void,
+    console_out_handle: *mut c_void,
+    console_out: *mut c_void,
+    standard_error_handle: *mut c_void,
+    standard_error: *mut c_void,
+    runtime_services: *mut c_void,
+    boot_services: *mut c_void,
+    number_of_table_entries: usize,
+    configuration_table: *const EfiConfigurationTable,
+}
+
+/// Finds the UEFI Device Tree configuration-table entry and returns its bounded FDT blob.
+///
+/// # Safety
+/// `system_table` and all firmware configuration-table pointers must be valid for this call.
+unsafe fn firmware_device_tree(system_table: *mut c_void) -> Option<&'static [u8]> {
+    if system_table.is_null() {
+        return None;
+    }
+    // SAFETY: guaranteed by the UEFI entry-point contract and the caller's safety contract.
+    let table = unsafe { &*system_table.cast::<EfiSystemTable>() };
+    if (table.header.header_size as usize) < size_of::<EfiSystemTable>()
+        || table.number_of_table_entries == 0
+        || table.number_of_table_entries > 4096
+        || table.configuration_table.is_null()
+    {
+        return None;
+    }
+    // SAFETY: the firmware table advertises this bounded array and its storage remains valid
+    // while the UEFI application is running.
+    let entries = unsafe {
+        core::slice::from_raw_parts(table.configuration_table, table.number_of_table_entries)
+    };
+    let Some(entry) = entries
+        .iter()
+        .find(|entry| entry.vendor_guid == EFI_DTB_TABLE_GUID)
+    else {
+        return None;
+    };
+    let blob = entry.vendor_table.cast::<u8>();
+    if blob.is_null() {
+        return None;
+    }
+    // The FDT header's total-size field is the second big-endian u32.
+    // SAFETY: the UEFI configuration-table entry points to an FDT header of at least 8 bytes.
+    let header = unsafe { core::slice::from_raw_parts(blob, 8) };
+    let total_size = u32::from_be_bytes(header[4..8].try_into().ok()?) as usize;
+    if !(40..=16 * 1024 * 1024).contains(&total_size) {
+        return None;
+    }
+    // SAFETY: the validated FDT header advertises this bounded blob size; DeviceTree::parse
+    // validates every internal offset before any property access.
+    Some(unsafe { core::slice::from_raw_parts(blob, total_size) })
+}
 
 #[inline]
 unsafe fn mmio_write(address: usize, value: u32) {
@@ -62,7 +170,7 @@ fn serial_init() {
         mmio_write(UARTIBRD, 13);
         mmio_write(UARTFBRD, 1);
         mmio_write(UARTLCR_H, 0x70); // 8-bit words, FIFO enabled.
-        mmio_write(UARTCR, 0x301);   // UART enabled, TX enabled, RX enabled.
+        mmio_write(UARTCR, 0x301); // UART enabled, TX enabled, RX enabled.
     }
 }
 
@@ -88,12 +196,51 @@ fn serial_write(bytes: &[u8]) {
 }
 
 #[no_mangle]
-pub extern "efiapi" fn efi_main(
-    _image_handle: usize,
-    _system_table: *mut c_void,
-) -> usize {
+pub extern "efiapi" fn efi_main(_image_handle: usize, system_table: *mut c_void) -> usize {
     serial_init();
     serial_write(b"FLX AARCH64 UEFI BOOT: PASS\r\n");
+
+    // Prefer firmware DTB discovery. This QEMU UEFI build does not expose a DTB
+    // configuration-table entry, so the isolated smoke uses the documented virt map.
+    // Physical RAM still needs a reserved-memory-aware UEFI handoff before allocator use.
+    let gic_bases = match unsafe { firmware_device_tree(system_table) } {
+        Some(blob) => {
+            let device_tree = match dtb::DeviceTree::parse(blob) {
+                Ok(tree) => tree,
+                Err(_) => {
+                    serial_write(b"FLX AARCH64 DTB: INVALID\r\n");
+                    <arch::aarch64::AArch64 as CpuArchitecture>::halt_forever();
+                }
+            };
+            let ranges = match boot::aarch64::discover_gicv3_ranges(&device_tree) {
+                Ok(ranges) => ranges,
+                Err(_) => {
+                    serial_write(b"FLX AARCH64 DTB GIC: DISCOVERY FAIL\r\n");
+                    <arch::aarch64::AArch64 as CpuArchitecture>::halt_forever();
+                }
+            };
+            match (
+                usize::try_from(ranges.distributor.address),
+                usize::try_from(ranges.redistributor.address),
+            ) {
+                (Ok(distributor), Ok(redistributor)) => {
+                    serial_write(b"FLX AARCH64 DTB GIC: PASS\r\n");
+                    arch::aarch64::gic::GicV3MmioBases {
+                        distributor,
+                        redistributor,
+                    }
+                }
+                _ => {
+                    serial_write(b"FLX AARCH64 DTB GIC: ADDRESS OVERFLOW\r\n");
+                    <arch::aarch64::AArch64 as CpuArchitecture>::halt_forever();
+                }
+            }
+        }
+        None => {
+            serial_write(b"FLX AARCH64 DTB: NOT PROVIDED; QEMU virt GIC profile\r\n");
+            arch::aarch64::gic::QEMU_VIRT_GIC_BASES
+        }
+    };
 
     // Install the production EL1 vector table while all exception classes remain masked.
     if let Err(_error) = unsafe { arch::aarch64::exceptions::install_el1_vectors() } {
@@ -102,8 +249,7 @@ pub extern "efiapi" fn efi_main(
     }
 
     arch::aarch64::exceptions::trigger_controlled_breakpoint();
-    let (esr, elr, far, unhandled_kind) =
-        arch::aarch64::exceptions::last_exception_diagnostics();
+    let (esr, elr, far, unhandled_kind) = arch::aarch64::exceptions::last_exception_diagnostics();
     serial_write_hex(b"ESR_EL1=0x", esr);
     serial_write_hex(b"ELR_EL1=0x", elr);
     serial_write_hex(b"FAR_EL1=0x", far);
@@ -119,8 +265,21 @@ pub extern "efiapi" fn efi_main(
         <arch::aarch64::AArch64 as CpuArchitecture>::halt_forever();
     }
 
+    // Exercise the production hardware-ASID allocator and the local ASID invalidation path.
+    match arch::aarch64::mmu::allocate_asid() {
+        Ok(asid) if asid != 0 => {
+            // SAFETY: this smoke has not installed the freshly allocated ASID in TTBR0.
+            unsafe { arch::aarch64::mmu::free_asid(asid) };
+            serial_write(b"FLX AARCH64 ASID: PASS\r\n");
+        }
+        _ => {
+            serial_write(b"FLX AARCH64 ASID: FAIL\r\n");
+            <arch::aarch64::AArch64 as CpuArchitecture>::halt_forever();
+        }
+    }
+
     serial_write(b"FLX AARCH64 TIMER: INIT\r\n");
-    if unsafe { arch::aarch64::timer::init_periodic(10) }.is_err() {
+    if unsafe { arch::aarch64::timer::init_periodic_with_gic_bases(10, gic_bases) }.is_err() {
         serial_write(b"FLX AARCH64 TIMER: INIT FAIL\r\n");
         <arch::aarch64::AArch64 as CpuArchitecture>::halt_forever();
     }
@@ -152,8 +311,14 @@ pub extern "efiapi" fn efi_main(
     }
     let ticks = arch::aarch64::timer::ticks();
     let elapsed = arch::aarch64::timer::counter().wrapping_sub(wait_start);
-    serial_write_hex(b"TIMER_LAST_IRQ=0x", arch::aarch64::timer::last_interrupt_id());
-    serial_write_hex(b"TIMER_UNEXPECTED_IRQS=0x", arch::aarch64::timer::unexpected_interrupts());
+    serial_write_hex(
+        b"TIMER_LAST_IRQ=0x",
+        arch::aarch64::timer::last_interrupt_id(),
+    );
+    serial_write_hex(
+        b"TIMER_UNEXPECTED_IRQS=0x",
+        arch::aarch64::timer::unexpected_interrupts(),
+    );
     serial_write_hex(b"TIMER_ELAPSED_COUNTER_TICKS=0x", elapsed);
     serial_write_hex(b"TIMER_TICKS=0x", ticks);
     if ticks < 3 {
@@ -185,6 +350,8 @@ pub extern "efiapi" fn efi_main(
 fn panic(_info: &PanicInfo<'_>) -> ! {
     serial_write(b"FLX AARCH64 UEFI BOOT: PANIC\r\n");
     loop {
-        unsafe { core::arch::asm!("wfe", options(nomem, nostack)); }
+        unsafe {
+            core::arch::asm!("wfe", options(nomem, nostack));
+        }
     }
 }

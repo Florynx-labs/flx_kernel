@@ -33,11 +33,14 @@ pub mod spinlock;
 
 #[path = "../../../kernel/src/boot/dtb.rs"]
 pub mod dtb;
+#[path = "../../../kernel/src/boot/handoff.rs"]
+pub mod handoff;
 #[path = "../../../kernel/src/boot/aarch64.rs"]
 pub mod boot_aarch64;
 pub mod boot {
     pub use crate::boot_aarch64 as aarch64;
     pub use crate::dtb;
+    pub use crate::handoff;
 }
 pub mod sync {
     pub use crate::spinlock::Spinlock;

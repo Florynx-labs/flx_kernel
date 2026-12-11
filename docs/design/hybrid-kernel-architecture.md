@@ -52,15 +52,15 @@ Common code must call explicit contracts. A capability must not appear available
 
 Current state:
 - **Implemented:** x86_64 CPU controls, GDT/TSS, IDT, exception/interrupt dispatch, syscall entry, UEFI boot.
-- **Experimental:** AArch64 first-stage UEFI bring-up image, EL1 exception-vector validation, and Generic Timer/GICv3 physical-timer smoke path. These are isolated bring-up tests, not a boot of the full FLX kernel.
-- **Not implemented:** full AArch64 FLX kernel boot, AArch64 memory-management and scheduler integration, production interrupt/device framework, and RISC-V boot/trap path.
+- **Experimental:** AArch64 first-stage UEFI bring-up image validates EL1 exception vectors, a controlled exception, hardware ASID allocation/release, and Generic Timer/GICv3 physical-timer delivery. These are isolated bring-up tests, not a boot of the full FLX kernel.
+- **Not implemented:** full AArch64 FLX kernel boot, integration of the existing AArch64 page-table backend with firmware memory handoff, AArch64 scheduler integration, production interrupt/device framework, and RISC-V boot/trap path.
 
 ### 3.2 Memory management
 
 The memory subsystem owns physical frame allocation, page-table structures, virtual-range reservations, kernel heap arenas, and user address-space ownership. Page-table mutations must specify ownership, permissions, TLB invalidation, and rollback behavior.
 
 Current state:
-- **Implemented foundations:** x86_64 bitmap frame allocator, early heap, and bounded frame-backed growth arenas in the kernel-image PML4 slot shared with Ring 3 roots; empty undersized arenas are reclaimed and their virtual ranges reused when capacity is reached. The Ring 3 smoke checks heap access after switching CR3, and its opt-in saturation test fills all 64 arena slots, frees them, then validates a larger allocation. Four-level 4 KiB map failures restore modified parent permissions and detach newly created tables; user address-space creation/ELF loading rejects every inherited or kernel-reserved PML4 slot. Failed range maps remove their leaf mappings; empty intermediate tables are retained for reuse until address-space destruction.
+- **Implemented foundations:** x86_64 bitmap frame allocator, early heap, and bounded frame-backed growth arenas in the kernel-image PML4 slot shared with Ring 3 roots; empty undersized arenas are reclaimed and their virtual ranges reused when capacity is reached. The Ring 3 smoke checks heap access after switching CR3, and its opt-in saturation test fills all 64 arena slots, frees them, then validates a larger allocation. Four-level 4 KiB map failures restore modified parent permissions and detach newly created tables; user address-space creation/ELF loading rejects every inherited or kernel-reserved PML4 slot. Failed range maps remove their leaf mappings; empty intermediate tables are retained for reuse until address-space destruction. AArch64 has a separate owned 4 KiB TTBR0 tree with W^X leaf attributes, map/translate/unmap, table-page reclamation, hardware ASID allocation and TLB invalidation; it is not initialized by the production boot path.
 - **Not implemented:** complete multi-process address-space lifecycle, SMP TLB shootdowns, per-CPU address-space tracking, IOMMU-backed DMA isolation.
 
 ### 3.3 Tasks and scheduling
@@ -121,7 +121,7 @@ Record CPU model, QEMU version/configuration, memory size, compiler/toolchain, i
 | Target | Compile check | Real boot | Runtime status |
 |---|---|---|---|
 | x86_64 UEFI | CI | QEMU/OVMF CI | Ring 3 ELF + write syscall smoke test |
-| AArch64 | CPU primitive cross-check + UEFI smoke-image build | QEMU `virt` first-stage UEFI image only; full kernel not booted | EL1 controlled exception + Generic Timer/GICv3 tick smoke assertions; full kernel support remains experimental and CI must pass before claiming runtime validation |
+| AArch64 | CPU/MMU primitive cross-check + UEFI smoke-image build | QEMU `virt` first-stage UEFI image only; full kernel not booted | EL1 controlled exception, ASID allocation/release + Generic Timer/GICv3 tick smoke assertions; full kernel support remains experimental and CI must pass before claiming runtime validation |
 | RISC-V 64 | Not yet | Not yet | Planned |
 | LoongArch64 | Not yet | Not yet | Research only |
 

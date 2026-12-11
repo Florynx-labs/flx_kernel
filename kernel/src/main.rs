@@ -75,13 +75,29 @@ fn kernel_main(boot_info: &'static mut BootInfo) -> ! {
     // 2. Identify CPU — pure register read, no memory borrow.
     let cpu_vendor = arch::x86_64::cpu::get_cpu_vendor();
 
-    // 3. Parse Boot Information & Memory Map before taking mutable framebuffer reference.
-    //    We extract what we need from boot_info while it is still immutably accessible.
-    let mem = {
-        let summary = boot::KernelBootInfo::parse(boot_info);
-        summary.memory_summary
-    };
+    // 3. Normalize firmware data through the architecture-neutral handoff before borrowing
+    //    the framebuffer mutably. The memory map adapter is zero-copy and needs no heap.
     let phys_offset = boot_info.physical_memory_offset.into_option();
+    let rsdp_addr = boot_info.rsdp_addr.into_option();
+    let memory_map = boot::info::UefiMemoryMap::new(&boot_info.memory_regions[..]);
+    let handoff = match boot::handoff::BootHandoff::new(
+        boot::handoff::BootSource::Uefi,
+        &memory_map,
+        phys_offset,
+        boot::handoff::FirmwareTables {
+            acpi_rsdp: rsdp_addr,
+            device_tree: None,
+            device_tree_len: None,
+        },
+        None,
+    ) {
+        Ok(handoff) => handoff,
+        Err(error) => {
+            crate::serial_println!("[ERROR] Invalid firmware boot handoff: {:?}", error);
+            arch::halt_forever();
+        }
+    };
+    let mem = boot::KernelBootInfo::summarize_handoff(handoff.memory_map);
 
     // 4. Initialize Framebuffer console (requires mutable borrow of boot_info.framebuffer).
     if let Some(framebuffer_raw) = boot_info.framebuffer.as_mut() {
@@ -165,7 +181,7 @@ fn kernel_main(boot_info: &'static mut BootInfo) -> ! {
             let mapper = unsafe { boot::info::LinearPhysicalMemoryMapper::new(offset) };
             // SAFETY: the mapper covers the bootloader's physical map, and Usable regions
             // are the only ranges eligible for allocator metadata and frame allocation.
-            match unsafe { mm::frame::init(&boot_info.memory_regions, &mapper) } {
+            match unsafe { mm::frame::init(&handoff, &mapper) } {
                 Ok(stats) => {
                     kok!(
                         "Frame allocator ({} frames tracked, {} MB free)",
@@ -212,7 +228,10 @@ fn kernel_main(boot_info: &'static mut BootInfo) -> ! {
 
     #[cfg(target_arch = "x86_64")]
     {
-        acpi_topology = match (boot_info.rsdp_addr.into_option(), phys_offset) {
+        acpi_topology = match (
+            handoff.firmware_tables.acpi_rsdp,
+            handoff.physical_memory_offset,
+        ) {
             (Some(rsdp), Some(offset)) => {
                 // SAFETY: The UEFI bootloader provides the ACPI RSDP and this kernel requested
                 // its physical-memory mapping. The parser bounds every firmware table read.

@@ -26,6 +26,7 @@ pub enum DtbError {
     ExcessiveDepth,
     UnsupportedCellWidth,
     InvalidRegProperty,
+    MissingMemoryNode,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -35,6 +36,7 @@ pub struct RegisterRange {
 }
 
 /// Validated iterator over a device node's `reg` tuples.
+#[derive(Debug, Clone, Copy)]
 pub struct RegisterRangeIter<'a> {
     bytes: &'a [u8],
     address_cells: usize,
@@ -211,13 +213,29 @@ impl<'a> DeviceTree<'a> {
         &self,
         compatible: &str,
     ) -> Result<RegisterRangeIter<'a>, DtbError> {
-        let address_cells = decode_cell_count(self.root_property("#address-cells"))?;
-        let size_cells = decode_cell_count(self.root_property("#size-cells"))?;
         let bytes = self
             .compatible_property(compatible, "reg")
             .ok_or(DtbError::InvalidRegProperty)?;
+        self.decode_register_ranges(bytes)
+    }
+
+    /// Decodes the root bus memory node's `reg` ranges.
+    ///
+    /// This returns described RAM ranges only. Platform code must subtract firmware,
+    /// kernel-image, initrd, and `/reserved-memory` reservations before using any range
+    /// as allocatable memory.
+    pub fn memory_register_ranges(&self) -> Result<RegisterRangeIter<'a>, DtbError> {
+        let bytes = self
+            .root_child_property("device_type", b"memory", "reg")
+            .ok_or(DtbError::MissingMemoryNode)?;
+        self.decode_register_ranges(bytes)
+    }
+
+    fn decode_register_ranges(&self, bytes: &'a [u8]) -> Result<RegisterRangeIter<'a>, DtbError> {
+        let address_cells = decode_cell_count(self.root_property("#address-cells"))?;
+        let size_cells = decode_cell_count(self.root_property("#size-cells"))?;
         let tuple_bytes = (address_cells + size_cells) * 4;
-        if bytes.is_empty() || bytes.len() % tuple_bytes != 0 {
+        if tuple_bytes == 0 || bytes.is_empty() || bytes.len() % tuple_bytes != 0 {
             return Err(DtbError::InvalidRegProperty);
         }
         for tuple in bytes.chunks_exact(tuple_bytes) {
@@ -235,6 +253,65 @@ impl<'a> DeviceTree<'a> {
             address_cells,
             size_cells,
         })
+    }
+
+    /// Gets a property from a direct child of the root selected by another property value.
+    fn root_child_property(
+        &self,
+        selector_name: &str,
+        selector_value: &[u8],
+        result_name: &str,
+    ) -> Option<&'a [u8]> {
+        let mut cursor = 0usize;
+        let mut depth = 0usize;
+        let mut child_matches = false;
+        let mut result = None;
+        while cursor < self.structure.len() {
+            let token = be_u32(self.structure.get(cursor..cursor.checked_add(4)?)?);
+            cursor += 4;
+            match token {
+                FDT_BEGIN_NODE => {
+                    let end = self.structure.get(cursor..)?.iter().position(|b| *b == 0)? + cursor;
+                    cursor = align4(end.checked_add(1)?).ok()?;
+                    if depth == 1 {
+                        child_matches = false;
+                        result = None;
+                    }
+                    depth += 1;
+                }
+                FDT_END_NODE => {
+                    if depth == 2 && child_matches {
+                        return result;
+                    }
+                    depth = depth.checked_sub(1)?;
+                }
+                FDT_PROP => {
+                    let header = self.structure.get(cursor..cursor.checked_add(8)?)?;
+                    let length = be_u32(&header[..4]) as usize;
+                    let name_offset = be_u32(&header[4..8]) as usize;
+                    cursor += 8;
+                    let end = cursor.checked_add(length)?;
+                    let value = self.structure.get(cursor..end)?;
+                    let names = self.strings.get(name_offset..)?;
+                    let name_len = names.iter().position(|b| *b == 0)?;
+                    let name = core::str::from_utf8(&names[..name_len]).ok()?;
+                    if depth == 2 {
+                        if name == selector_name
+                            && value.split(|byte| *byte == 0).next()? == selector_value
+                        {
+                            child_matches = true;
+                        } else if name == result_name {
+                            result = Some(value);
+                        }
+                    }
+                    cursor = align4(end).ok()?;
+                }
+                FDT_NOP => {}
+                FDT_END => return None,
+                _ => return None,
+            }
+        }
+        None
     }
 
     /// Finds a property on the first node whose `compatible` list contains `compatible`.

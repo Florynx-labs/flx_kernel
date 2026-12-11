@@ -3,7 +3,39 @@
 use bootloader_api::info::{BootInfo, MemoryRegion, MemoryRegionKind};
 use core::ptr::NonNull;
 
+use crate::boot::handoff::{BootMemoryKind, BootMemoryMap, BootMemoryRegion};
 use crate::mm::{frame::FrameMemoryRegion, mapper::PhysicalMemoryMapper};
+
+/// Zero-copy normalization view over x86 UEFI bootloader memory descriptors.
+pub struct UefiMemoryMap<'a>(&'a [MemoryRegion]);
+
+impl<'a> UefiMemoryMap<'a> {
+    pub fn new(regions: &'a [MemoryRegion]) -> Self {
+        Self(regions)
+    }
+}
+
+impl BootMemoryMap for UefiMemoryMap<'_> {
+    fn region_count(&self) -> usize {
+        self.0.len()
+    }
+
+    fn region_at(&self, index: usize) -> Option<BootMemoryRegion> {
+        let region = self.0.get(index)?;
+        let kind = if region.kind == MemoryRegionKind::Usable {
+            BootMemoryKind::Usable
+        } else if region.kind == MemoryRegionKind::Bootloader {
+            BootMemoryKind::Bootloader
+        } else {
+            BootMemoryKind::Reserved
+        };
+        Some(BootMemoryRegion {
+            start: region.start,
+            end: region.end,
+            kind,
+        })
+    }
+}
 
 /// Adapt the bootloader descriptor to the architecture-neutral frame allocator contract.
 impl FrameMemoryRegion for MemoryRegion {
@@ -69,7 +101,6 @@ impl<'a> KernelBootInfo<'a> {
     /// Inspects and parses raw boot information passed by the bootloader.
     pub fn parse(boot_info: &'a BootInfo) -> Self {
         let mut summary = MemorySummary::default();
-
         for region in boot_info.memory_regions.iter() {
             // Ignore malformed regions instead of allowing subtraction to
             // underflow. Saturating arithmetic keeps corrupt map entries from
@@ -98,6 +129,33 @@ impl<'a> KernelBootInfo<'a> {
             raw: boot_info,
             memory_summary: summary,
         }
+    }
+
+    /// Summarizes a normalized memory-map view shared by all architecture entries.
+    pub fn summarize_handoff(memory_map: &dyn BootMemoryMap) -> MemorySummary {
+        let mut summary = MemorySummary::default();
+        for index in 0..memory_map.region_count() {
+            let Some(region) = memory_map.region_at(index) else {
+                continue;
+            };
+            let Some(size) = region.end.checked_sub(region.start) else {
+                continue;
+            };
+            summary.region_count = summary.region_count.saturating_add(1);
+            summary.total_bytes = summary.total_bytes.saturating_add(size);
+            match region.kind {
+                BootMemoryKind::Usable => {
+                    summary.usable_bytes = summary.usable_bytes.saturating_add(size);
+                }
+                BootMemoryKind::Bootloader => {
+                    summary.bootloader_bytes = summary.bootloader_bytes.saturating_add(size);
+                }
+                BootMemoryKind::Reserved | BootMemoryKind::Device => {
+                    summary.reserved_bytes = summary.reserved_bytes.saturating_add(size);
+                }
+            }
+        }
+        summary
     }
 
     /// Returns the physical memory mapping virtual offset, if present.

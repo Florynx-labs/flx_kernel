@@ -1,57 +1,57 @@
-# Vision produit — FLX Kernel et FLX OS
+# Product vision — FLX Kernel and FLX OS
 
 ## Ambition
 
-Florynx Labs veut construire au Mali un système d’exploitation généraliste en Rust, capable de servir de base à FLX OS : postes de travail, serveurs, systèmes embarqués et appareils modestes. « Linux malien » exprime cette ambition de plateforme; FLX Kernel est un noyau original, pas un dérivé du noyau Linux et ne promet pas son ABI ni sa compatibilité logicielle.
+Florynx Labs aims to build a general-purpose operating system in Rust in Mali, as the foundation for FLX OS: workstations, servers, embedded systems, and modest devices. “Malian Linux” expresses this platform ambition. FLX Kernel is an original kernel, not a Linux derivative, and does not promise Linux ABI or software compatibility.
 
-Cette vision est un objectif produit. Aujourd’hui, seul le démarrage UEFI x86_64 du noyau complet est validé sous QEMU. AArch64 n’a qu’un smoke test firmware indépendant; RISC-V n’a que des vérifications isolées. Le support d’une architecture sera annoncé après un démarrage et des tests du noyau complet sur cette architecture.
+This is a product goal. Today, only the full x86_64 kernel UEFI boot is validated under QEMU. AArch64 has a separate firmware smoke path and RISC-V has isolated checks. Architecture support will be claimed only after the full kernel boots and is tested on that architecture.
 
-Les profils matériels ciblés et leur état de validation sont suivis dans la [matrice PC, serveur, mobile, automobile et RISC-V](architecture/device-support-matrix.md). Les téléphones et calculateurs automobiles exigent des ports et pilotes propres aux cartes choisies; ils ne sont pas encore supportés.
+Target profiles and validation status are tracked in the [PC, server, mobile, automotive, and RISC-V matrix](architecture/device-support-matrix.md). Phones and automotive computers require board-specific ports and drivers; they are not supported today.
 
-## Principes de conception
+## Design principles
 
-### Conçu au Mali, utile au-delà
+### Built in Mali, useful beyond
 
-- Développer et documenter depuis le Mali, avec une identité et une gouvernance assumées par Florynx Labs.
-- Garder l’architecture indépendante des protocoles de démarrage et des contrôleurs propres à une machine.
-- Construire un écosystème capable de fonctionner localement, sans supposer une connexion permanente à des services distants.
-- Mesurer les besoins réels des utilisateurs, administrations, développeurs, entreprises et écoles avant de figer les interfaces produit.
+- Develop and document from Mali, with ownership and governance led by Florynx Labs.
+- Keep the architecture independent from boot protocols and machine-specific controllers.
+- Build an ecosystem that can work locally without assuming a permanent connection to remote services.
+- Learn from the needs of users, public agencies, developers, businesses, and schools before freezing product interfaces.
 
-### Portable par contrats validés
+### Portability through validated contracts
 
-- Isoler tables CPU, interruptions, timers, mémoire virtuelle et contrôleurs derrière des interfaces d’architecture.
-- Ne déclarer un matériel supporté qu’après un chemin de boot complet, des pilotes réels et des tests sur émulateur ou matériel.
-- Préserver des backends et configurations explicites plutôt que masquer les différences derrière des fonctions factices.
-- Cibles envisagées : x86_64, AArch64 et RISC-V; aucune parité entre elles n’est encore acquise.
+- Isolate CPU state, interrupts, timers, virtual memory, and controllers behind architecture interfaces.
+- Claim hardware support only after a complete boot path, real drivers, and emulator or hardware tests.
+- Keep backends and configurations explicit instead of hiding differences behind fake functions.
+- Planned targets include x86_64, AArch64, and RISC-V; feature parity has not been achieved.
 
-### Frugalité mesurée
+### Measured resource efficiency
 
-« Ne rien consommer » est une direction, pas une propriété littérale d’un noyau. La cible est d’offrir un système utile sur du matériel modeste et de limiter le travail au repos. Avant d’annoncer des chiffres, chaque classe d’appareil devra avoir des budgets et mesures reproductibles pour :
+“Use nothing” is a direction, not a literal property of a kernel. The goal is a useful system on modest hardware that limits idle work. Before publishing figures, each device class needs reproducible budgets and measurements for:
 
-- empreinte du noyau au démarrage et mémoire minimale utilisable;
-- mémoire par tâche et pic sous charge;
-- temps CPU et réveils par seconde au repos;
-- latence d’interruption, changement de contexte et appels système;
-- énergie consommée au repos et sous charge sur du matériel identifié.
+- kernel footprint at boot and minimum usable memory;
+- memory per task and peak memory under load;
+- idle CPU time and wakeups per second;
+- interrupt, context-switch, and system-call latency;
+- energy at idle and under load on identified hardware.
 
-QEMU sert à vérifier le comportement et à comparer des versions sous configuration fixe. Il ne remplace pas des mesures d’énergie ou de performance sur appareils réels. Les benchmarks host ne sont pas des mesures du noyau.
+QEMU verifies behavior and compares builds under a fixed configuration. It cannot replace energy or performance measurements on real devices. Host benchmarks are not kernel measurements.
 
-### Rust, sécurité et évolution
+### Rust, security, and evolution
 
-- Utiliser Rust `no_std` pour les composants noyau et concentrer le code `unsafe` dans des interfaces courtes, documentées et testées.
-- Définir les propriétaires de mémoire, les durées de vie, les droits et les chemins de rollback avant d’ajouter des services complexes.
-- Vérifier séparément boot, erreurs, isolation, concurrence, reaping et performance; un build réussi ne suffit pas.
-- Introduire pilotes isolés seulement après l’IPC, les capacités, la gestion des interruptions et l’isolation DMA nécessaires.
+- Use Rust `no_std` for kernel components and keep `unsafe` code inside short, documented, tested interfaces.
+- Define memory ownership, lifetimes, permissions, and rollback paths before adding complex services.
+- Verify boot, error handling, isolation, concurrency, task reaping, and performance separately; a successful build is not enough.
+- Add isolated drivers only after IPC, capabilities, interrupt handling, and required DMA isolation are ready.
 
-## Gates de maturité
+## Maturity gates
 
-FLX Kernel pourra passer du prototype à une base de système lorsque ces gates seront satisfaits :
+FLX Kernel can move from prototype toward a system foundation when these gates pass:
 
-1. **Fondations stables** — mémoire virtuelle complète, fautes de page maîtrisées, cycles de vie processus/tâches, ABI syscall versionnée, politique de sécurité documentée et tests automatisés des chemins de panne.
-2. **Performance reproductible** — baselines kernel sur matériel ou émulateur contrôlé, séries suffisantes, distributions et comparaison avant/après sans relâcher les invariants.
-3. **Portabilité démontrée** — handoff de boot commun, démarrage du noyau complet sur au moins x86_64 et AArch64, CI de boot pour chaque cible publiée.
-4. **Pilotes et isolation** — interfaces stables, gestion des interruptions, DMA/IOMMU lorsque nécessaire, attribution mémoire et test de récupération après erreur.
-5. **Système utilisable** — processus isolés, VFS, stockage, réseau, outils de développement, installation et mises à jour maintenues.
-6. **Frugalité prouvée** — objectifs matériels publiés et mesures reproductibles de mémoire, CPU et énergie sur chaque classe prise en charge.
+1. **Stable foundations** — complete virtual memory, controlled page faults, process/task lifecycles, versioned syscall ABI, documented security policy, and automated failure-path coverage.
+2. **Reproducible performance** — kernel baselines on identified hardware or controlled emulators, sufficient samples, distributions, and before/after comparisons that retain correctness invariants.
+3. **Demonstrated portability** — common boot handoff, full-kernel boots on at least x86_64 and AArch64, and boot CI for every published target.
+4. **Drivers and isolation** — stable interfaces, interrupt management, DMA/IOMMU where required, memory attribution, and recovery tests.
+5. **Usable system** — isolated processes, VFS, storage, networking, development tools, installation, and maintained updates.
+6. **Proven resource efficiency** — published hardware targets and repeatable memory, CPU, and energy measurements for each supported class.
 
-Le projet est actuellement au stade **prototype de noyau**, principalement x86_64. Voir [l’état détaillé de l’architecture](architecture.md), [le support multi-architecture](architecture/multiarch-implementation-status.md) et [la roadmap du dépôt](../README.md#architecture-et-prochaines-phases).
+The project is currently at the **kernel prototype** stage, primarily on x86_64. See the [architecture status](architecture.md), [multi-architecture status](architecture/multiarch-implementation-status.md), and [repository roadmap](../README.md#architecture-and-next-phases).

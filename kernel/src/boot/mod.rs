@@ -1,6 +1,7 @@
 //! Boot information and initialization structures.
 
 pub mod dtb;
+pub mod handoff;
 pub mod info;
 
 pub use info::KernelBootInfo;

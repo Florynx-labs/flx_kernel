@@ -302,6 +302,7 @@ pub enum PageTableError {
     NotMapped,
     BlockConflict,
     InvalidTable,
+    InvalidAsid,
     Mmu(MmuError),
 }
 
@@ -314,6 +315,7 @@ pub struct PageTable {
     root_phys: u64,
     physical_offset: u64,
     asid: u16,
+    owns_asid: bool,
 }
 
 impl PageTable {
@@ -323,11 +325,16 @@ impl PageTable {
     /// The common frame allocator must be initialized. physical_offset must provide a permanent,
     /// writable, contiguous direct-map alias for every allocated physical page-table frame.
     pub unsafe fn new(physical_offset: u64, asid: u16) -> Result<Self, PageTableError> {
+        let implemented_asid_bits = asid_bits().map_err(PageTableError::Mmu)?;
+        if asid == 0 || (asid as u32) >= (1u32 << implemented_asid_bits) {
+            return Err(PageTableError::InvalidAsid);
+        }
         let root = crate::mm::frame::alloc_frame().ok_or(PageTableError::OutOfFrames)?;
         let table = Self {
             root_phys: root,
             physical_offset,
             asid,
+            owns_asid: false,
         };
         let pointer = match table.table_pointer(root) {
             Ok(pointer) => pointer,
@@ -341,6 +348,26 @@ impl PageTable {
             core::ptr::write_bytes(pointer, 0, PAGE_SIZE as usize);
         }
         Ok(table)
+    }
+
+    /// Allocate an ASID and root frame as one owned address-space object.
+    ///
+    /// # Safety
+    /// The common frame allocator must be initialized. `physical_offset` must permanently map
+    /// every allocated physical page-table frame to writable kernel memory.
+    pub unsafe fn new_auto(physical_offset: u64) -> Result<Self, PageTableError> {
+        let asid = allocate_asid().map_err(PageTableError::Mmu)?;
+        match unsafe { Self::new(physical_offset, asid) } {
+            Ok(mut table) => {
+                table.owns_asid = true;
+                Ok(table)
+            }
+            Err(error) => {
+                // SAFETY: the newly allocated ASID has not been installed in TTBR0.
+                unsafe { free_asid(asid) };
+                Err(error)
+            }
+        }
     }
 
     pub const fn root_physical(&self) -> u64 {
@@ -663,6 +690,11 @@ impl PageTable {
             crate::mm::frame::free_frame(physical).map_err(|_| PageTableError::InvalidTable)
         }
         // SAFETY: caller guarantees the entire address space is quiescent.
-        unsafe { free_tree(&self, self.root_phys, 0) }
+        unsafe { free_tree(&self, self.root_phys, 0)? };
+        if self.owns_asid {
+            // SAFETY: destroy's contract ensures this address space is no longer active.
+            unsafe { free_asid(self.asid) };
+        }
+        Ok(())
     }
 }

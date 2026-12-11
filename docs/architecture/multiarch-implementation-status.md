@@ -20,7 +20,7 @@ supported because its Rust primitives compile or because a separate firmware tes
 | Exception/trap path | IDT | EL1 vectors in smoke image | `stvec` write primitive only; no dispatcher |
 | Interrupt controller | PIC/PIT legacy QEMU path | GICv3 boot-CPU timer PPI smoke path | PLIC and trap dispatch remain unimplemented |
 | Timer | PIT | Generic Timer smoke path | SBI TIME set_timer passes standalone QEMU smoke; no timer IRQ delivery |
-| VM backend | x86_64 paging | CPU register primitives only; no AArch64 page-table backend | Planned (Sv39 not implemented) |
+| VM backend | x86_64 paging | 4 KiB TTBR0 page-table tree, W^X leaf flags, map/translate/unmap, ASID allocation and TLB invalidation exist in the architecture backend; not wired into full-kernel boot or an integrated allocator handoff | Planned (Sv39 not implemented) |
 | Scheduler/context switch | Experimental policy scaffolding; no production preemptive scheduler | Not integrated | Not implemented |
 | SMP | Not implemented | Not implemented | Not implemented |
 
@@ -33,14 +33,22 @@ uses x86_64-only CPU tables, COM1, PIC/PIT, keyboard, and x86 paging. The indepe
 tools/aarch64-uefi-smoke image validates the UEFI firmware path, EL1 exception vectors,
 and Generic Timer/GICv3 delivery; it does **not** call the production kernel entry point.
 
-The AArch64 target check currently fails with about 50 errors: the production `main.rs`, the
-bootloader API entry, and several drivers still reference x86-only code. This is an integration
-blocker, not a missing-phone-driver list. The FDT parser and compatible-property lookup are
+The latest offline AArch64 check (`cargo check --package flx-kernel --target aarch64-unknown-uefi`)
+fails with 53 compiler errors. They cluster around the production `main.rs`/x86-only bootloader
+entry, x86-only CPU register and port-I/O modules, and drivers/filesystems that assume APIC,
+PS/2, or VirtIO block devices. Some x86 driver modules are already `cfg`-gated, but their
+consumers and the production initialization flow are not. This is an integration blocker, not a
+missing-phone-driver list. The FDT parser and compatible-property lookup are
 host-tested only; neither runs through the production kernel entry. The next implementation must:
 1. Keep the current bootloader API entry and x86 initialization path behind
    `cfg(target_arch = "x86_64")`, then give AArch64 its own entry path.
-2. Define an architecture-neutral boot handoff containing memory map, framebuffer/console,
-   firmware tables/device tree, and physical-memory mapping capabilities. The FDT lookup API
+2. Wire the new `boot::handoff::BootHandoff` contract into both platform entries. The x86 entry
+   now adapts UEFI memory descriptors through a zero-copy view, summarizes memory through the
+   normalized map, and feeds the common frame allocator from the handoff. The AArch64/SBI entries
+   still need equivalent firmware adapters. The contract carries memory regions, framebuffer
+   geometry, firmware-table pointers and linear-map offset. The AArch64 MMU backend
+   already owns a 4 KiB table tree and ASID/TLB primitives; connect its frame and direct-map
+   requirements through that handoff. The FDT lookup API
    returns raw property bytes; platform code must still interpret address/size cells.
 3. Add a real AArch64 UEFI loader/entry that constructs the same handoff from UEFI memory
    descriptors and exits boot services safely.
@@ -56,10 +64,11 @@ Until those gates pass, AArch64 full-kernel boot remains experimental.
 Do not add fake/no-op CPU primitives just to make the target compile. The current milestone is an **isolated RISC-V smoke test only**; there is **no RISC-V full-kernel boot**.
 The isolated `flx-riscv64-smoke` crate cross-checks real supervisor-mode CSR operations,
 direct-mode `stvec` setup, and the SBI v0.2+ `ecall` register convention. Its standalone
-`flx-riscv64-qemu-smoke` ELF now boots through OpenSBI on QEMU `virt`, reports an S-mode entry,
-probes SBI TIME, and programs a one-shot timer. These checks do not install a trap dispatcher or
-validate timer interrupt delivery, and they are not wired into the production kernel entry or the
-shared `CpuArchitecture` backend.
+`flx-riscv64-qemu-smoke` ELF now boots through OpenSBI on QEMU `virt`, parses the actual DTB root
+memory ranges as a description, probes SBI TIME, and programs a one-shot timer. DTB ranges are not
+allocator input until firmware/kernel reservations are subtracted. These checks do not install a
+trap dispatcher or validate timer interrupt delivery, and they are not wired into the production
+kernel entry or the shared `CpuArchitecture` backend.
 
 Bring-up contract for the next milestone:
 1. Firmware: OpenSBI v0.2+ transfers control to S-mode; the kernel receives hart ID in

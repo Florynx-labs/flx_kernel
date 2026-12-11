@@ -1,63 +1,40 @@
-# Essayer FLX Kernel sur un PC x86_64
+# Trying FLX Kernel on an x86_64 PC
 
-Cette procédure lance le prototype depuis une clé USB amovible. Elle ne l’installe pas sur le
-disque interne. Le chemin supporté pour cet essai est un PC x86_64 avec firmware UEFI 64 bits.
-Le démarrage Secure Boot n’est pas pris en charge, car l’image n’est pas signée.
+This procedure boots the prototype from removable USB media. It does not install FLX on the internal drive. The trial target is an x86_64 PC with 64-bit UEFI firmware. Secure Boot is not supported because the image is unsigned.
 
-## Construire l’image
+## Build the image
 
-Depuis la racine du dépôt, avec Rust et la cible `x86_64-unknown-none` installés :
+From the repository root, with Rust and the `x86_64-unknown-none` target installed:
 
 ```powershell
 $env:RUSTC_BOOTSTRAP = '1'
 cargo run --package flx-runner --release -- --no-run
 ```
 
-L’image brute UEFI produite est `target/flx-kernel-uefi-release.img`. Le runner ne modifie aucun
-disque physique. Vérifier que cette image vient du build local avant de la copier sur un support.
+The output is `target/flx-kernel-uefi-release.img`, a raw UEFI image. The runner does not modify physical disks. Verify that the image came from your local build before writing it to removable media.
 
-## Préparer une clé de test
+## Prepare a test USB drive
 
-Utiliser une clé USB de test dont le contenu peut être effacé. Écrire le fichier `.img` en mode
-image brute avec un outil de flash de disque, en vérifiant soigneusement que la destination est la
-clé USB et non le disque interne. Éteindre le PC, connecter la clé, puis choisir l’entrée UEFI de
-cette clé dans le menu de démarrage ponctuel. Ne pas changer l’ordre de démarrage permanent.
+Use a test USB drive whose contents may be erased. Write the `.img` file in raw-image mode with a disk-imaging tool. Confirm that the selected destination is the USB drive, not an internal disk. Shut the PC down, connect the drive, and choose its UEFI boot entry from the one-time boot menu. Do not change the permanent boot order.
 
-Désactiver Secure Boot pour cette session si le firmware le bloque, puis le réactiver après le
-test. FLX est un noyau expérimental : ne pas le lancer sur une machine qui héberge une charge de
-travail critique.
+Disable Secure Boot for this session if the firmware blocks the image, then re-enable it after the trial. FLX is experimental; do not run it on a machine hosting a critical workload.
 
-## Résultat attendu et limites
+## Expected result and limitations
 
-L’écran utilise le framebuffer fourni par UEFI/GOP et une console logicielle; aucune accélération
-3D ni pilote propriétaire Intel, AMD ou NVIDIA n’est intégré. Les périphériques VirtIO présents
-dans QEMU ne seront pas présents sur un PC physique. Un écran et un logo UEFI compatibles GOP
-sont nécessaires pour voir la console. La sortie série COM1 à 115200 8N1 peut fournir un journal
-si la machine expose un port série accessible.
+The display uses the framebuffer provided by UEFI/GOP and a software console. No 3D acceleration or direct Intel, AMD, or NVIDIA driver is included. VirtIO devices present in QEMU will not be present on a physical PC. A display and UEFI GOP support are required to see the console. COM1 serial output at 115200 8N1 can provide a log if the machine exposes an accessible serial port.
 
-Le firmware et le matériel x86 diffèrent. Pour ce premier essai, noter le modèle CPU, la version
-du firmware, la carte graphique, le mode UEFI, et conserver les dernières lignes affichées ou le
-journal série. Un blocage, écran noir ou reboot signifie que cette configuration n’est pas encore
-validée; il ne faut pas en déduire un support PC général.
+Firmware and x86 hardware vary. For a first trial, record the CPU model, firmware version, graphics card, UEFI mode, and final screen lines or serial log. A hang, black screen, or reboot means that configuration is not validated; it does not establish general PC support.
 
-## Périmètre matériel actuel
+## Current hardware scope
 
-- Le boot x86_64 UEFI, l’allocateur, les interruptions et les pilotes VirtIO sont validés sous
-  QEMU/OVMF; le matériel physique n’a pas encore été certifié.
-- Le framebuffer UEFI est une interface d’affichage générique transmise par le firmware. FLX
-  dessine des caractères en logiciel et ne reprogramme pas les modes vidéo.
-- Les pilotes directs GPU commenceront par VirtIO-GPU 2D sous QEMU. Les pilotes Intel, AMD et
-  NVIDIA nécessitent des générations de cartes ciblées, des modes d’affichage et une gestion DMA/
-  interruptions; ils ne sont pas annoncés comme disponibles.
-- NVMe/AHCI, contrôleurs USB, Wi-Fi, audio, MSI/MSI-X, IOMMU et SMP ne sont pas des pilotes PC
-  utilisables à ce stade.
+- x86_64 UEFI boot, frame allocation, interrupts, and VirtIO drivers are validated under QEMU/OVMF; physical hardware is not certified.
+- The UEFI framebuffer is a generic display interface passed by firmware. FLX draws text in software and does not reprogram video modes.
+- Direct graphics support starts with VirtIO-GPU 2D under QEMU. Intel, AMD, and NVIDIA drivers need selected GPU generations, display-mode handling, DMA, and interrupt support; they are not available.
+- NVMe/AHCI, USB host controllers, Wi-Fi, audio, MSI/MSI-X, IOMMU, and SMP are not usable PC drivers yet.
 
-## Architecture en parallèle
+## Parallel architecture work
 
-- AArch64 : l’image UEFI séparée teste EL1, GICv3 et Generic Timer, mais ne démarre pas le noyau
-  complet. La suite est le handoff mémoire commun, les tables de pages AArch64 et l’entrée FLX.
-- RISC-V 64 : les primitives S-mode/SBI sont compilées séparément; il faut ajouter une entrée
-  OpenSBI, Sv39, trap dispatch et PLIC avant un boot QEMU complet.
+- **AArch64:** the separate UEFI image tests EL1, GICv3, Generic Timer, and hardware ASID allocation/release, but does not boot the full kernel. The production AArch64 page-table backend is not yet connected to a full-kernel entry or firmware memory handoff.
+- **RISC-V 64:** S-mode/SBI primitives and a separate OpenSBI smoke are available. A production boot still needs a neutral handoff, Sv39, trap dispatch, and PLIC.
 
-Ces deux pistes sont expérimentales et ne doivent pas être essayées sur matériel réel avant un
-boot complet de chaque architecture et une matrice de carte précise.
+These targets remain experimental. Do not try them on physical hardware until a full kernel boot and a board-specific support matrix are available.
