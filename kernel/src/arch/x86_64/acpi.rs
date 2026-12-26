@@ -11,6 +11,8 @@ const MAX_CPUS: usize = 256;
 const MAX_IO_APICS: usize = 8;
 const MAX_OVERRIDES: usize = 16;
 
+use alloc::vec::Vec;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AcpiError {
     ReadFailed,
@@ -19,6 +21,7 @@ pub enum AcpiError {
     MadTNotFound,
     InvalidMadT,
     EntryOverflow,
+    AllocationFailed,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -89,10 +92,15 @@ pub fn discover_with(
         if !(RSDP_V2_LEN..=MAX_TABLE_LEN).contains(&length) {
             return Err(AcpiError::InvalidRsdp);
         }
-        let mut full = [0u8; MAX_TABLE_LEN];
-        if !read(rsdp_address, &mut full[..length])
+        // RSDP v2 extensions are bounded but live on the heap: firmware parsing must not
+        // consume several kilobytes of the small boot stack.
+        let mut full = Vec::new();
+        full.try_reserve_exact(length)
+            .map_err(|_| AcpiError::AllocationFailed)?;
+        full.resize(length, 0);
+        if !read(rsdp_address, &mut full)
             || &full[..8] != b"RSD PTR "
-            || !checksum_ok(&full[..length])
+            || !checksum_ok(&full)
         {
             return Err(AcpiError::InvalidRsdp);
         }
@@ -136,31 +144,37 @@ pub fn discover_with(
 }
 
 struct Sdt {
-    bytes: [u8; MAX_TABLE_LEN],
+    bytes: Vec<u8>,
     length: usize,
     signature: [u8; 4],
 }
 
 fn read_sdt(address: u64, read: &mut impl FnMut(u64, &mut [u8]) -> bool) -> Result<Sdt, AcpiError> {
-    let mut table = Sdt {
-        bytes: [0; MAX_TABLE_LEN],
-        length: 0,
-        signature: [0; 4],
-    };
-    if !read(address, &mut table.bytes[..SDT_HEADER_LEN]) {
+    // Keep large ACPI tables off the boot stack. The caller reaches this parser only after
+    // the kernel heap has been initialized; allocation failure is returned, never panicked.
+    let mut bytes = Vec::new();
+    bytes
+        .try_reserve_exact(MAX_TABLE_LEN)
+        .map_err(|_| AcpiError::AllocationFailed)?;
+    bytes.resize(MAX_TABLE_LEN, 0);
+
+    if !read(address, &mut bytes[..SDT_HEADER_LEN]) {
         return Err(AcpiError::ReadFailed);
     }
-    table.signature.copy_from_slice(&table.bytes[..4]);
-    table.length = le_u32(&table.bytes[4..8]) as usize;
-    if !(SDT_HEADER_LEN..=MAX_TABLE_LEN).contains(&table.length) {
+    let mut signature = [0u8; 4];
+    signature.copy_from_slice(&bytes[..4]);
+    let length = le_u32(&bytes[4..8]) as usize;
+    if !(SDT_HEADER_LEN..=MAX_TABLE_LEN).contains(&length) {
         return Err(AcpiError::InvalidRootTable);
     }
-    if !read(address, &mut table.bytes[..table.length])
-        || !checksum_ok(&table.bytes[..table.length])
-    {
+    if !read(address, &mut bytes[..length]) || !checksum_ok(&bytes[..length]) {
         return Err(AcpiError::InvalidRootTable);
     }
-    Ok(table)
+    Ok(Sdt {
+        bytes,
+        length,
+        signature,
+    })
 }
 
 fn parse_madt(bytes: &[u8]) -> Result<MadtInfo, AcpiError> {
