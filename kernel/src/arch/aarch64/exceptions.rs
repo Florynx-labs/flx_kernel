@@ -260,6 +260,12 @@ extern "C" fn __flx_aarch64_sync_dispatch(frame: *mut super::trap::TrapFrame) {
         }
     }
 
+    // Only an EL0-originated SVC64 is allowed to enter the minimal scalar syscall ABI.
+    // Other user exceptions remain fatal until process termination and fault isolation exist.
+    if exception_class == super::trap::ec::SVC64 as u64 && super::syscall::dispatch(frame) {
+        return;
+    }
+
     loop {
         unsafe {
             core::arch::asm!("wfe", options(nomem, nostack));
