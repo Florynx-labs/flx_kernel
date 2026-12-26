@@ -56,6 +56,8 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         self.assertIn("__flx_aarch64_irq_entry", source)
         self.assertIn("__flx_aarch64_fiq_entry", source)
         self.assertIn("__flx_aarch64_serror_entry", source)
+        self.assertIn("vector_entry __flx_aarch64_unsupported_entry", source)
+        self.assertIn("__flx_aarch64_unsupported_entry:", source)
         self.assertIn("stp x28, x29", source)
         self.assertIn("save_trap_frame", source)
         self.assertIn("restore_trap_frame", source)
