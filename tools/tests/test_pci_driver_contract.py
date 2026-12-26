@@ -27,7 +27,7 @@ class PciDriverContractTests(unittest.TestCase):
         self.assertIn("let secondary = (buses >> 8) as u8;", PCI)
         self.assertIn("pub fn find(vendor_id: u16, device_id: u16)", PCI)
         self.assertIn("pub fn bar(&self, index: usize) -> Option<PciBar>", PCI)
-        self.assertIn("Memory64 { base: u64", PCI)
+        self.assertRegex(PCI, r"Memory64\s*\{\s*base:\s*u64")
         self.assertIn("PciCapabilityList::parse", PCI)
         self.assertIn("PciCapabilityError::Cycle", PCI)
         self.assertIn("MAX_PCI_CAPABILITIES: usize = 48", PCI)
