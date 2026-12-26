@@ -998,6 +998,7 @@ mod tests {
         #[repr(align(4096))]
         struct Backing([u8; BACKING_BYTES]);
 
+        #[derive(Clone, Copy)]
         struct Region;
         impl FrameMemoryRegion for Region {
             fn start(&self) -> u64 {
