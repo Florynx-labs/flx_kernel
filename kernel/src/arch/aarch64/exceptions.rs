@@ -41,11 +41,11 @@ __flx_aarch64_el1_vectors:
     vector_entry __flx_aarch64_irq_entry
     vector_entry __flx_aarch64_fiq_entry
     vector_entry __flx_aarch64_serror_entry
-    // Lower EL using AArch32: retained as fatal early-boot entries.
-    vector_entry __flx_aarch64_sync_entry
-    vector_entry __flx_aarch64_irq_entry
-    vector_entry __flx_aarch64_fiq_entry
-    vector_entry __flx_aarch64_serror_entry
+    // Lower EL using AArch32 is unsupported by this AArch64 backend.
+    vector_entry __flx_aarch64_unsupported_entry
+    vector_entry __flx_aarch64_unsupported_entry
+    vector_entry __flx_aarch64_unsupported_entry
+    vector_entry __flx_aarch64_unsupported_entry
 
     // TrapFrame ABI (288 bytes):
     // x0..x30 @ 0..240, SP_EL0 @ 248, ELR @ 256, SPSR @ 264,
@@ -134,6 +134,13 @@ __flx_aarch64_irq_entry:
     restore_trap_frame
     add sp, sp, #288
     eret
+
+    // AArch32 lower-EL entries are unsupported; stop without touching an untrusted frame.
+    .global __flx_aarch64_unsupported_entry
+__flx_aarch64_unsupported_entry:
+2:
+    wfe
+    b 2b
 
     // FIQ and SError remain fatal until their independent policies are implemented.
     .global __flx_aarch64_fiq_entry
