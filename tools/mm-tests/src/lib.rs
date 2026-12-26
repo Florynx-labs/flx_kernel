@@ -1,3 +1,5 @@
+extern crate alloc;
+
 //! Host-side test harness for pure memory-management algorithms.
 //! Kernel source modules are included directly so tests exercise production code.
 
