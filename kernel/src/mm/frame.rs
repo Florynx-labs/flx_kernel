@@ -44,6 +44,26 @@ pub trait FrameMemoryRegion {
     fn is_usable(&self) -> bool;
 }
 
+/// Indexed memory-map view consumed by the allocator without requiring an early heap copy.
+pub trait FrameMemoryMap {
+    type Region: FrameMemoryRegion + Copy;
+
+    fn region_count(&self) -> usize;
+    fn region_at(&self, index: usize) -> Option<Self::Region>;
+}
+
+impl<R: FrameMemoryRegion + Copy> FrameMemoryMap for [R] {
+    type Region = R;
+
+    fn region_count(&self) -> usize {
+        self.len()
+    }
+
+    fn region_at(&self, index: usize) -> Option<Self::Region> {
+        self.get(index).copied()
+    }
+}
+
 /// Snapshot of allocator statistics.
 #[derive(Debug, Clone, Copy)]
 pub struct FrameStats {
@@ -76,17 +96,22 @@ impl BitmapFrameAllocator {
     /// # Safety
     /// The mapper must provide valid writable mappings for every requested range, and
     /// regions marked usable must really be unused.
-    unsafe fn new<R: FrameMemoryRegion, M: PhysicalMemoryMapper>(
-        regions: &[R],
+    unsafe fn new<RM: FrameMemoryMap + ?Sized, M: PhysicalMemoryMapper>(
+        regions: &RM,
         mapper: &M,
     ) -> Result<Self, FrameError> {
         validate_usable_regions(regions)?;
-        let max_addr = regions
-            .iter()
-            .filter(|r| r.is_usable())
-            .map(|r| r.end())
-            .max()
-            .ok_or(FrameError::NoSpaceForBitmap)?;
+        let mut max_addr = None;
+        for index in 0..regions.region_count() {
+            let region = regions
+                .region_at(index)
+                .ok_or(FrameError::InvalidMemoryMap)?;
+            if region.is_usable() {
+                max_addr =
+                    Some(max_addr.map_or(region.end(), |current: u64| current.max(region.end())));
+            }
+        }
+        let max_addr = max_addr.ok_or(FrameError::NoSpaceForBitmap)?;
 
         let aligned_max =
             checked_align_up(max_addr, FRAME_SIZE).ok_or(FrameError::AddressOverflow)?;
@@ -104,15 +129,23 @@ impl BitmapFrameAllocator {
         let metadata_frames = metadata_size / FRAME_SIZE;
 
         // Find a usable region (above MIN_PHYS_ADDR) that can host both bitmaps.
-        let bitmap_phys = regions
-            .iter()
-            .filter(|r| r.is_usable())
-            .find_map(|r| {
-                let start = checked_align_up(r.start().max(MIN_PHYS_ADDR), FRAME_SIZE)?;
-                let end = align_down(r.end(), FRAME_SIZE);
-                (end > start && end - start >= metadata_size).then_some(start)
-            })
-            .ok_or(FrameError::NoSpaceForBitmap)?;
+        let mut bitmap_phys = None;
+        for index in 0..regions.region_count() {
+            let region = regions
+                .region_at(index)
+                .ok_or(FrameError::InvalidMemoryMap)?;
+            if !region.is_usable() {
+                continue;
+            }
+            let start = checked_align_up(region.start().max(MIN_PHYS_ADDR), FRAME_SIZE)
+                .ok_or(FrameError::AddressOverflow)?;
+            let end = align_down(region.end(), FRAME_SIZE);
+            if end > start && end - start >= metadata_size {
+                bitmap_phys = Some(start);
+                break;
+            }
+        }
+        let bitmap_phys = bitmap_phys.ok_or(FrameError::NoSpaceForBitmap)?;
 
         let bitmap_bytes = words
             .checked_mul(core::mem::size_of::<u64>())
@@ -163,7 +196,13 @@ impl BitmapFrameAllocator {
         };
 
         // Free every frame of every usable region (>= MIN_PHYS_ADDR).
-        for region in regions.iter().filter(|r| r.is_usable()) {
+        for index in 0..regions.region_count() {
+            let region = regions
+                .region_at(index)
+                .ok_or(FrameError::InvalidMemoryMap)?;
+            if !region.is_usable() {
+                continue;
+            }
             let start = checked_align_up(region.start().max(MIN_PHYS_ADDR), FRAME_SIZE)
                 .ok_or(FrameError::AddressOverflow)?;
             let end = align_down(region.end(), FRAME_SIZE);
@@ -269,12 +308,14 @@ impl BitmapFrameAllocator {
 }
 
 /// Reject malformed or overlapping usable ranges before changing allocator accounting.
-fn validate_usable_regions<R: FrameMemoryRegion>(regions: &[R]) -> Result<(), FrameError> {
-    for (index, region) in regions
-        .iter()
-        .enumerate()
-        .filter(|(_, region)| region.is_usable())
-    {
+fn validate_usable_regions<RM: FrameMemoryMap + ?Sized>(regions: &RM) -> Result<(), FrameError> {
+    for index in 0..regions.region_count() {
+        let region = regions
+            .region_at(index)
+            .ok_or(FrameError::InvalidMemoryMap)?;
+        if !region.is_usable() {
+            continue;
+        }
         if region.end() < region.start() {
             return Err(FrameError::InvalidMemoryMap);
         }
@@ -285,10 +326,13 @@ fn validate_usable_regions<R: FrameMemoryRegion>(regions: &[R]) -> Result<(), Fr
             continue;
         }
 
-        for previous in regions[..index]
-            .iter()
-            .filter(|candidate| candidate.is_usable())
-        {
+        for previous_index in 0..index {
+            let previous = regions
+                .region_at(previous_index)
+                .ok_or(FrameError::InvalidMemoryMap)?;
+            if !previous.is_usable() {
+                continue;
+            }
             if previous.end() < previous.start() {
                 return Err(FrameError::InvalidMemoryMap);
             }
@@ -310,8 +354,8 @@ static ALLOCATOR: Spinlock<Option<BitmapFrameAllocator>> = Spinlock::new(None);
 /// # Safety
 /// The mapper must return valid writable mappings for requested physical ranges, and the
 /// regions marked usable in `regions` must not be in use by anything else.
-pub unsafe fn init<R: FrameMemoryRegion, M: PhysicalMemoryMapper>(
-    regions: &[R],
+pub unsafe fn init<RM: FrameMemoryMap + ?Sized, M: PhysicalMemoryMapper>(
+    regions: &RM,
     mapper: &M,
 ) -> Result<FrameStats, FrameError> {
     let allocator = BitmapFrameAllocator::new(regions, mapper)?;

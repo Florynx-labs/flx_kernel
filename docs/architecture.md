@@ -1,6 +1,6 @@
 # FLX Kernel Architecture
 
-FLX Kernel is a Rust `no_std` kernel developed by Florynx Labs. It is an early prototype for a future general-purpose FLX OS: a Mali-built platform intended to become portable and resource-conscious. The product vision and measurable gates are documented in [Vision produit](vision.md). Current support remains experimental and narrower than that ambition.
+FLX Kernel is a Rust `no_std` kernel developed by Florynx Labs. It is an early prototype for a future general-purpose FLX OS: a Mali-built platform intended to become portable and resource-conscious. The product vision and measurable gates are documented in [Product vision](vision.md). Current support remains experimental and narrower than that ambition.
 
 The normative architectural decision, subsystem boundaries, concurrency rules, DMA policy, and staged delivery gates are documented in [Hybrid Kernel Architecture](design/hybrid-kernel-architecture.md).
 
@@ -139,7 +139,7 @@ systems, and the scheduler is a single-core x86_64 demo rather than SMP support.
 | ELF64 Ring 3 launch | Experimental | Single-task launch and write syscall smoke test; no userspace scheduling or process reaper. QEMU Ring 3 smoke passes while kernel workers remain timer-preempted. |
 | Scheduler | Experimental | Fixed-capacity round-robin policy with a 64-bit runnable set, 64 x86_64 task-context slots with 16 KiB frame-backed stacks and an unmapped 4 KiB lower guard page, dense TaskId-sorted context map with binary lookup, generic kernel-task creation, single-core PIT preemption, and task exit/reaping with FXSAVE/FXRSTOR. QEMU checks two independent MXCSR states, exits/reaps a worker, unmaps/frees/reuses its stack and context slot, validates Ring 3 launch alongside preempted kernel workers, and reports 32-sample scheduler/context/FPU dispatch TSC min/average/max (excluding assembly entry/IRET). No XSAVE/AVX state, SMP, or process scheduling. |
 | Architecture-neutral CPU contract | In progress | x86_64 and AArch64 implementations; shared spinlock and paging operations use the facade. |
-| AArch64 bring-up | Experimental | Separate UEFI first-stage image exercises production CPU primitives, EL1 vectors, and Generic Timer/GICv3 smoke path; this is not a full FLX kernel boot. |
+| AArch64 bring-up | Experimental | Separate UEFI first-stage image exercises production CPU primitives, EL1 vectors, hardware ASID allocate/release, and Generic Timer/GICv3 delivery; the AArch64 page-table tree is not wired into full-kernel boot. |
 | RISC-V 64 | Experimental primitives | Isolated S-mode/SBI primitive checks only; no full-kernel backend or boot proof. |
 | VFS, storage, networking, production IPC/capabilities | Not implemented | Roadmap only; no support claim. |
 | SMP and IOMMU/DMA isolation | Not implemented | Requires per-CPU state, shootdowns, and device ownership. |
@@ -147,7 +147,7 @@ systems, and the scheduler is a single-core x86_64 demo rather than SMP support.
 ## Architecture support policy
 
 - x86_64 is the only full FLX kernel target boot-validated today.
-- AArch64 has a separate first-stage UEFI/QEMU bring-up image; it does not boot the full kernel or establish full-target support.
+- AArch64 has a separate first-stage UEFI/QEMU bring-up image; it validates exception vectors, ASIDs, and a periodic timer, but does not boot the full kernel or establish full-target support.
 - AArch64 runtime support claims require the dedicated QEMU smoke job to pass, including the controlled exception and periodic timer markers.
 - RISC-V and other architectures remain planned until real architecture-specific entry, exception, timer, and QEMU boot tests exist.
 - Generic policy code must not issue architecture-specific privileged instructions directly.

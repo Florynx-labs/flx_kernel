@@ -46,7 +46,11 @@ impl MouseState {
         Self {
             packet: [0; 3],
             packet_len: 0,
-            events: [MouseEvent { buttons: 0, delta_x: 0, delta_y: 0 }; EVENT_CAPACITY],
+            events: [MouseEvent {
+                buttons: 0,
+                delta_x: 0,
+                delta_y: 0,
+            }; EVENT_CAPACITY],
             head: 0,
             tail: 0,
             dropped: 0,
@@ -95,7 +99,11 @@ impl MouseState {
 }
 
 const fn signed_delta(value: u8, negative: bool) -> i16 {
-    if negative { value as i16 - 256 } else { value as i16 }
+    if negative {
+        value as i16 - 256
+    } else {
+        value as i16
+    }
 }
 
 static MOUSE: Spinlock<MouseState> = Spinlock::new(MouseState::new());
@@ -218,7 +226,11 @@ mod tests {
         }
         assert_eq!(
             state.pop(),
-            Some(MouseEvent { buttons: 1, delta_x: -1, delta_y: 2 })
+            Some(MouseEvent {
+                buttons: 1,
+                delta_x: -1,
+                delta_y: 2
+            })
         );
         assert_eq!(state.pop(), None);
     }

@@ -141,8 +141,8 @@ impl Fat16 {
             if cluster < 2 || cluster as u32 >= self.cluster_count + 2 {
                 return Err(Fat16Error::CorruptClusterChain);
             }
-            let first_sector = self.data_start
-                + (cluster as u32 - 2) * self.sectors_per_cluster as u32;
+            let first_sector =
+                self.data_start + (cluster as u32 - 2) * self.sectors_per_cluster as u32;
             for sector_index in 0..self.sectors_per_cluster as u32 {
                 if copied == file_size {
                     return Ok(file_size);
@@ -158,7 +158,9 @@ impl Fat16 {
             if copied == file_size {
                 return Ok(file_size);
             }
-            cluster = self.next_cluster(cluster)?.ok_or(Fat16Error::CorruptClusterChain)?;
+            cluster = self
+                .next_cluster(cluster)?
+                .ok_or(Fat16Error::CorruptClusterChain)?;
         }
         Err(Fat16Error::CorruptClusterChain)
     }
@@ -195,10 +197,7 @@ fn looks_like_fat_boot_sector(boot: &[u8; SECTOR_SIZE]) -> bool {
         && read_u16(boot, 22) != 0
 }
 
-fn parse_boot_sector(
-    boot: &[u8; SECTOR_SIZE],
-    device_sectors: u64,
-) -> Result<Fat16, Fat16Error> {
+fn parse_boot_sector(boot: &[u8; SECTOR_SIZE], device_sectors: u64) -> Result<Fat16, Fat16Error> {
     if boot[510] != 0x55 || boot[511] != 0xaa {
         return Err(Fat16Error::InvalidBootSector);
     }

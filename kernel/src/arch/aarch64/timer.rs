@@ -21,7 +21,9 @@ pub enum TimerError {
 fn read_counter_frequency() -> u64 {
     let value: u64;
     // SAFETY: CNTFRQ_EL0 is readable at EL1.
-    unsafe { core::arch::asm!("mrs {value}, CNTFRQ_EL0", value = out(reg) value, options(nomem, nostack, preserves_flags)); }
+    unsafe {
+        core::arch::asm!("mrs {value}, CNTFRQ_EL0", value = out(reg) value, options(nomem, nostack, preserves_flags));
+    }
     value
 }
 
@@ -29,7 +31,9 @@ fn read_counter_frequency() -> u64 {
 pub fn counter() -> u64 {
     let value: u64;
     // SAFETY: CNTVCT_EL0 is readable at EL1 on QEMU virt.
-    unsafe { core::arch::asm!("mrs {value}, CNTVCT_EL0", value = out(reg) value, options(nomem, nostack, preserves_flags)); }
+    unsafe {
+        core::arch::asm!("mrs {value}, CNTVCT_EL0", value = out(reg) value, options(nomem, nostack, preserves_flags));
+    }
     value
 }
 
@@ -53,6 +57,19 @@ fn program_next_tick(ticks: u64) {
 /// # Safety
 /// Requires the EL1 exception vectors installed and QEMU virt GICv3 MMIO regions accessible.
 pub unsafe fn init_periodic(period_ms: u64) -> Result<(), TimerError> {
+    // SAFETY: this compatibility entry is used by the QEMU virt smoke with its known MMIO map.
+    unsafe { init_periodic_with_gic_bases(period_ms, gic::QEMU_VIRT_GIC_BASES) }
+}
+
+/// Configures the physical timer using GIC register bases discovered by platform firmware.
+///
+/// # Safety
+/// The exception vectors must be installed and `gic_bases` must reference correctly mapped
+/// GICv3 Device-memory regions for the current CPU's redistributor.
+pub unsafe fn init_periodic_with_gic_bases(
+    period_ms: u64,
+    gic_bases: gic::GicV3MmioBases,
+) -> Result<(), TimerError> {
     let level = super::current_exception_level();
     if level != 1 {
         return Err(TimerError::WrongExceptionLevel(level));
@@ -87,12 +104,14 @@ pub unsafe fn init_periodic(period_ms: u64) -> Result<(), TimerError> {
         );
     }
     unsafe {
-        gic::init_physical_timer_ppi().map_err(TimerError::Gic)?;
+        gic::init_physical_timer_ppi_with_bases(gic_bases).map_err(TimerError::Gic)?;
     }
     program_next_tick(reload);
 
     // VBAR_EL1 is installed and GICv3 is ready; only now unmask IRQ.
-    unsafe { super::exceptions::enable_irq(); }
+    unsafe {
+        super::exceptions::enable_irq();
+    }
     Ok(())
 }
 
@@ -100,7 +119,13 @@ pub unsafe fn init_periodic(period_ms: u64) -> Result<(), TimerError> {
 pub fn stop() {
     super::disable_interrupts();
     // SAFETY: EL1 physical timer control register is accessible from the kernel.
-    unsafe { core::arch::asm!("msr CNTP_CTL_EL0, xzr", "isb", options(nomem, nostack, preserves_flags)); }
+    unsafe {
+        core::arch::asm!(
+            "msr CNTP_CTL_EL0, xzr",
+            "isb",
+            options(nomem, nostack, preserves_flags)
+        );
+    }
 }
 
 pub fn ticks() -> u64 {
@@ -124,8 +149,12 @@ pub(crate) fn handle_interrupt(interrupt_id: u32) {
     }
 }
 
-pub fn last_interrupt_id() -> u64 { LAST_INTERRUPT_ID.load(Ordering::Acquire) }
-pub fn unexpected_interrupts() -> u64 { UNEXPECTED_INTERRUPTS.load(Ordering::Acquire) }
+pub fn last_interrupt_id() -> u64 {
+    LAST_INTERRUPT_ID.load(Ordering::Acquire)
+}
+pub fn unexpected_interrupts() -> u64 {
+    UNEXPECTED_INTERRUPTS.load(Ordering::Acquire)
+}
 
 /// Returns CNTFRQ_EL0, CNTVCT_EL0 and CNTP_CTL_EL0 for early-boot diagnostics.
 pub fn hardware_diagnostics() -> [u64; 4] {
@@ -136,5 +165,10 @@ pub fn hardware_diagnostics() -> [u64; 4] {
         core::arch::asm!("mrs {value}, CNTP_CTL_EL0", value = out(reg) physical_control, options(nomem, nostack, preserves_flags));
         core::arch::asm!("mrs {value}, CNTV_CTL_EL0", value = out(reg) virtual_control, options(nomem, nostack, preserves_flags));
     }
-    [read_counter_frequency(), counter(), physical_control, virtual_control]
+    [
+        read_counter_frequency(),
+        counter(),
+        physical_control,
+        virtual_control,
+    ]
 }

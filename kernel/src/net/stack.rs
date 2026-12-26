@@ -142,7 +142,12 @@ impl<const N: usize> NetworkStack<N> {
         target: [u8; 4],
         output: &mut [u8],
     ) -> Result<usize, NetworkError> {
-        Ok(arp::build_request(output, self.mac, self.config.address, target)?)
+        Ok(arp::build_request(
+            output,
+            self.mac,
+            self.config.address,
+            target,
+        )?)
     }
 
     /// Builds a UDP frame for a configured IPv4 destination using a previously learned MAC.
@@ -243,7 +248,7 @@ fn is_unicast_mac(mac: [u8; 6]) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{Inbound, Ipv4Config, NetworkError, NetworkStack, NeighborCache};
+    use super::{Inbound, Ipv4Config, NeighborCache, NetworkError, NetworkStack};
     use crate::net::arp::{self, ArpPacket};
     use crate::net::udp;
 
@@ -269,9 +274,15 @@ mod tests {
         let mut incoming = [0u8; 64];
         let request_len = arp::build_request(&mut incoming, PEER_MAC, PEER_IP, LOCAL_IP).unwrap();
         let mut outgoing = [0u8; 64];
-        let action = stack.process_frame(&incoming[..request_len], &mut outgoing).unwrap();
-        let Inbound::Transmit(reply_len) = action else { panic!("expected ARP reply") };
-        let reply = arp::parse_ethernet_arp(&outgoing[..reply_len]).unwrap().unwrap();
+        let action = stack
+            .process_frame(&incoming[..request_len], &mut outgoing)
+            .unwrap();
+        let Inbound::Transmit(reply_len) = action else {
+            panic!("expected ARP reply")
+        };
+        let reply = arp::parse_ethernet_arp(&outgoing[..reply_len])
+            .unwrap()
+            .unwrap();
         assert_eq!(reply.operation, 2);
         assert_eq!(reply.sender_mac, LOCAL_MAC);
         assert_eq!(reply.sender_ip, LOCAL_IP);
@@ -310,7 +321,9 @@ mod tests {
         let length = stack
             .build_udp(PEER_IP, 9000, 9001, b"hello", &mut frame)
             .unwrap();
-        let packet = udp::parse_udp_ipv4_frame(&frame[..length]).unwrap().unwrap();
+        let packet = udp::parse_udp_ipv4_frame(&frame[..length])
+            .unwrap()
+            .unwrap();
         assert_eq!(packet.destination_mac, PEER_MAC);
         assert_eq!(packet.source_ip, LOCAL_IP);
     }
@@ -336,17 +349,12 @@ mod tests {
         let mut stack = stack();
         let mut frame = [0u8; 128];
         let length = udp::build_udp_ipv4_frame(
-            &mut frame,
-            PEER_MAC,
-            LOCAL_MAC,
-            PEER_IP,
-            LOCAL_IP,
-            9001,
-            9000,
-            b"payload",
+            &mut frame, PEER_MAC, LOCAL_MAC, PEER_IP, LOCAL_IP, 9001, 9000, b"payload",
         )
         .unwrap();
-        let inbound = stack.process_frame(&frame[..length], &mut [0u8; 64]).unwrap();
+        let inbound = stack
+            .process_frame(&frame[..length], &mut [0u8; 64])
+            .unwrap();
         assert!(matches!(inbound, Inbound::Udp(packet) if packet.payload == b"payload"));
 
         let length = udp::build_udp_ipv4_frame(

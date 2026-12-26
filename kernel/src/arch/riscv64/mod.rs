@@ -10,6 +10,10 @@ use core::arch::asm;
 pub const ARCH_NAME: &str = "riscv64";
 /// SBI TIME extension identifier (SBI v0.2+).
 pub const SBI_EXT_TIME: usize = 0x5449_4d45;
+/// SBI Base extension identifier.
+pub const SBI_EXT_BASE: usize = 0x10;
+/// SBI Base function ID for probing extension availability.
+pub const SBI_BASE_PROBE_EXTENSION: usize = 3;
 /// SBI TIME function ID for setting the next absolute timer event.
 pub const SBI_TIME_SET_TIMER: usize = 0;
 /// Supervisor interrupt-enable bit in `sstatus`.
@@ -87,7 +91,9 @@ pub fn enable_interrupts() {
 #[inline]
 pub fn wait_for_interrupt() {
     // SAFETY: WFI is a standard privileged RISC-V instruction.
-    unsafe { asm!("wfi", options(nomem, nostack)); }
+    unsafe {
+        asm!("wfi", options(nomem, nostack));
+    }
 }
 
 /// Installs a direct-mode supervisor trap-vector base.
@@ -118,11 +124,7 @@ pub unsafe fn install_trap_vector(entry: usize) -> Result<(), TrapVectorError> {
 /// # Safety
 /// Must be called in supervisor mode with a compatible SBI implementation available.
 /// The caller must pass arguments valid for the selected extension/function pair.
-pub unsafe fn sbi_call(
-    extension_id: usize,
-    function_id: usize,
-    args: [usize; 6],
-) -> SbiRet {
+pub unsafe fn sbi_call(extension_id: usize, function_id: usize, args: [usize; 6]) -> SbiRet {
     let error_bits: usize;
     let value: usize;
 
@@ -142,7 +144,30 @@ pub unsafe fn sbi_call(
         );
     }
 
-    SbiRet { error: error_bits as isize, value }
+    SbiRet {
+        error: error_bits as isize,
+        value,
+    }
+}
+
+/// Queries whether the firmware implements an SBI extension.
+///
+/// # Safety
+/// Must run in S-mode under SBI v0.2 or newer. Firmware must implement the SBI Base extension.
+pub unsafe fn supports_sbi_extension(extension_id: usize) -> Result<bool, SbiRet> {
+    // SAFETY: the caller guarantees a supported S-mode SBI environment.
+    let result = unsafe {
+        sbi_call(
+            SBI_EXT_BASE,
+            SBI_BASE_PROBE_EXTENSION,
+            [extension_id, 0, 0, 0, 0, 0],
+        )
+    };
+    if result.is_success() {
+        Ok(result.value != 0)
+    } else {
+        Err(result)
+    }
 }
 
 /// Programs the next absolute supervisor timer event through the SBI TIME extension.

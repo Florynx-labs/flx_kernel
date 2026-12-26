@@ -10,6 +10,7 @@ pub mod elf_loader;
 pub mod frame;
 pub mod heap;
 pub mod mapper;
+pub mod mmio;
 pub mod paging;
 pub mod process;
 pub mod virtual_range;

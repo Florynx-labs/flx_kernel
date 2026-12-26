@@ -3,10 +3,10 @@
 //! Dual-output logger targeting both Serial COM1 (with ANSI escape colors)
 //! and Framebuffer graphics console (with 24-bit RGB colors).
 
+use crate::framebuffer::{self, Color};
 use core::fmt;
 use core::sync::atomic::{AtomicBool, Ordering};
 use log::{Level, LevelFilter, Metadata, Record};
-use crate::framebuffer::{self, Color};
 
 /// Static kernel logger instance.
 pub static LOGGER: KernelLogger = KernelLogger;
@@ -43,16 +43,18 @@ impl log::Log for KernelLogger {
         }
 
         let (tag, fb_color, serial_color) = match record.level() {
-            Level::Error => ("ERROR", Color::RED,    "\x1b[91m"),
-            Level::Warn  => ("WARN ", Color::YELLOW, "\x1b[93m"),
-            Level::Info  => ("INFO ", Color::CYAN,   "\x1b[96m"),
+            Level::Error => ("ERROR", Color::RED, "\x1b[91m"),
+            Level::Warn => ("WARN ", Color::YELLOW, "\x1b[93m"),
+            Level::Info => ("INFO ", Color::CYAN, "\x1b[96m"),
             Level::Debug => ("DEBUG", Color::PURPLE, "\x1b[95m"),
-            Level::Trace => ("TRACE", Color::GRAY,   "\x1b[90m"),
+            Level::Trace => ("TRACE", Color::GRAY, "\x1b[90m"),
         };
 
         // 1. Serial COM1 with ANSI colors
         crate::serial_println!("{}[{}]\x1b[0m {}", serial_color, tag, record.args());
-        if serial_only() { return; }
+        if serial_only() {
+            return;
+        }
 
         // 2. Framebuffer with RGB colors
         framebuffer::set_color(fb_color);
@@ -68,7 +70,9 @@ impl log::Log for KernelLogger {
 pub fn log_status(tag: &str, fb_color: Color, serial_ansi: &str, args: fmt::Arguments) {
     // Serial
     crate::serial_println!("{}[{}]\x1b[0m {}", serial_ansi, tag, args);
-    if serial_only() { return; }
+    if serial_only() {
+        return;
+    }
 
     // Framebuffer
     framebuffer::set_color(fb_color);

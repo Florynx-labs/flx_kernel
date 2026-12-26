@@ -179,7 +179,6 @@ pub fn halt_loop() -> ! {
     }
 }
 
-
 /// Native x86_64 implementation of the architecture-neutral CPU contract.
 #[cfg(target_arch = "x86_64")]
 pub struct X86_64;
@@ -189,9 +188,15 @@ pub struct X86_64;
 impl crate::arch::interface::CpuArchitecture for X86_64 {
     const NAME: &'static str = "x86_64";
 
-    fn disable_interrupts() { disable_interrupts(); }
-    fn enable_interrupts() { enable_interrupts(); }
-    fn interrupts_enabled() -> bool { interrupts_enabled() }
+    fn disable_interrupts() {
+        disable_interrupts();
+    }
+    fn enable_interrupts() {
+        enable_interrupts();
+    }
+    fn interrupts_enabled() -> bool {
+        interrupts_enabled()
+    }
 
     fn logical_cpu_id() -> u64 {
         // CPUID leaf 1 EBX[31:24] reports the initial APIC ID on supported x86 CPUs.
@@ -201,17 +206,25 @@ impl crate::arch::interface::CpuArchitecture for X86_64 {
         ((result.ebx >> 24) & 0xff) as u64
     }
 
-    fn wait_for_interrupt() { halt(); }
+    fn wait_for_interrupt() {
+        halt();
+    }
 
-    fn halt_forever() -> ! { halt_loop() }
+    fn halt_forever() -> ! {
+        halt_loop()
+    }
 
     fn nx_enabled() -> bool {
         const CPUID_NX: u32 = 1 << 20;
         // SAFETY: CPUID is available on x86_64 and these leaves are side-effect free.
         let max = __cpuid(0x8000_0000).eax;
-        if max < 0x8000_0001 { return false; }
+        if max < 0x8000_0001 {
+            return false;
+        }
         let features = __cpuid(0x8000_0001);
-        if features.edx & CPUID_NX == 0 { return false; }
+        if features.edx & CPUID_NX == 0 {
+            return false;
+        }
         let low: u32;
         let high: u32;
         // SAFETY: EFER is readable at CPL0; kernel runs privileged.
@@ -225,19 +238,25 @@ impl crate::arch::interface::CpuArchitecture for X86_64 {
     fn current_address_space_root() -> u64 {
         let root: u64;
         // SAFETY: Reading CR3 is a privileged, side-effect-free register read.
-        unsafe { core::arch::asm!("mov {}, cr3", out(reg) root, options(nomem, nostack, preserves_flags)); }
+        unsafe {
+            core::arch::asm!("mov {}, cr3", out(reg) root, options(nomem, nostack, preserves_flags));
+        }
         root & 0x000f_ffff_ffff_f000
     }
 
     unsafe fn invalidate_tlb_page(address: u64) {
         // SAFETY: The caller guarantees the active translation context and shootdown protocol.
-        unsafe { core::arch::asm!("invlpg [{}]", in(reg) address, options(nostack, preserves_flags)); }
+        unsafe {
+            core::arch::asm!("invlpg [{}]", in(reg) address, options(nostack, preserves_flags));
+        }
     }
 
     unsafe fn activate_address_space(root_phys: u64) {
         assert_eq!(root_phys & 0xfff, 0, "CR3 root must be 4 KiB aligned");
         // SAFETY: upheld by the trait caller's contract.
-        unsafe { core::arch::asm!("mov cr3, {}", in(reg) root_phys, options(nostack, preserves_flags)); }
+        unsafe {
+            core::arch::asm!("mov cr3, {}", in(reg) root_phys, options(nostack, preserves_flags));
+        }
     }
 
     unsafe fn invalidate_tlb_all() {
@@ -250,7 +269,6 @@ impl crate::arch::interface::CpuArchitecture for X86_64 {
         }
     }
 }
-
 
 /// Architectural capabilities enumerated without enabling optional state.
 ///
@@ -278,23 +296,36 @@ impl CpuFeatures {
         let basic_max = __cpuid(0).eax;
         let leaf1 = __cpuid(1);
         let ext_max = __cpuid(0x8000_0000).eax;
-        let ext1_edx = if ext_max >= 0x8000_0001 { __cpuid(0x8000_0001).edx } else { 0 };
-        let ext7_edx = if ext_max >= 0x8000_0007 { __cpuid(0x8000_0007).edx } else { 0 };
+        let ext1_edx = if ext_max >= 0x8000_0001 {
+            __cpuid(0x8000_0001).edx
+        } else {
+            0
+        };
+        let ext7_edx = if ext_max >= 0x8000_0007 {
+            __cpuid(0x8000_0007).edx
+        } else {
+            0
+        };
         let addr = if ext_max >= 0x8000_0008 {
             __cpuid(0x8000_0008).eax
-        } else { 0 };
+        } else {
+            0
+        };
         let osxsave = leaf1.ecx & (1 << 27) != 0;
         let xsave = leaf1.ecx & (1 << 26) != 0;
         let xcr0 = if osxsave {
             let low: u32;
             let high: u32;
             // SAFETY: XGETBV is executed only when CPUID reports OSXSAVE.
-            unsafe { core::arch::asm!("xgetbv", in("ecx") 0u32, out("eax") low, out("edx") high, options(nomem, nostack, preserves_flags)); }
+            unsafe {
+                core::arch::asm!("xgetbv", in("ecx") 0u32, out("eax") low, out("edx") high, options(nomem, nostack, preserves_flags));
+            }
             ((high as u64) << 32) | low as u64
-        } else { 0 };
-        let avx_state_enabled = xsave && osxsave
-            && leaf1.ecx & (1 << 28) != 0
-            && xcr0 & 0b110 == 0b110;
+        } else {
+            0
+        };
+        let avx_state_enabled =
+            xsave && osxsave && leaf1.ecx & (1 << 28) != 0 && xcr0 & 0b110 == 0b110;
         let avx512_state_enabled = avx_state_enabled
             && xcr0 & 0b1110_0111 == 0b1110_0111
             && basic_max >= 7

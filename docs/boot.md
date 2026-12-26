@@ -39,15 +39,18 @@ The production kernel boot path currently uses the `bootloader_api` UEFI loader 
 
 A separate `flx-aarch64-uefi-smoke` image is built for `aarch64-unknown-uefi` and installed at the standard removable-media path `EFI/BOOT/BOOTAA64.EFI`. The first-stage image initializes the QEMU virt PL011 UART at `0x09000000`, emits exactly one `FLX AARCH64 UEFI BOOT: PASS` marker, and waits.
 
-CI runs this image with AArch64 UEFI firmware under `qemu-system-aarch64 -machine virt`. This proves that an AArch64 UEFI application can be built, discovered, loaded, and executed by QEMU firmware. The image also compiles the production AArch64 CPU HAL, installs its 2 KiB-aligned EL1 vector table, and triggers a controlled `BRK #0xF00` exception. The synchronous handler saves/restores all general-purpose registers, records ESR_EL1/ELR_EL1/FAR_EL1, advances ELR_EL1 by one instruction only for the expected BRK, and returns with `eret`. IRQ, FIQ, and SError have distinct vector entries. The QEMU virt GICv3 backend wakes the boot CPU redistributor, enables the Group 1 EL1 physical timer PPI (INTID 30), configures the ICC system-register interface, and acknowledges/EOIs interrupts. The Generic Timer programs periodic `CNTP_TVAL_EL0` ticks from `CNTFRQ_EL0`; IRQ delivery remains masked until the vector table and GIC are ready, then the IRQ handler preserves/restores x0–x30 and rearms the timer. FIQ and SError remain fail-stop during this first stage. This is **not yet the full FLX kernel port**: the existing x86_64 `bootloader_api` entry point, memory initialization, timer/GIC, and scheduler are not wired into this image. Do not describe AArch64 as feature-complete or generally bootable until those stages are integrated and tested.
+CI runs this image with AArch64 UEFI firmware under `qemu-system-aarch64 -machine virt`. This proves that an AArch64 UEFI application can be built, discovered, loaded, and executed by QEMU firmware. The image also compiles the production AArch64 CPU HAL, installs its 2 KiB-aligned EL1 vector table, triggers a controlled `BRK #0xF00` exception, and allocates/releases a hardware ASID through the production MMU code. When UEFI publishes an FDT configuration-table entry, the smoke parses the GICv3 ranges and uses them for timer setup; the current QEMU UEFI image does not publish that entry, so CI explicitly falls back to the documented QEMU virt GIC profile. The synchronous handler saves/restores all general-purpose registers, records ESR_EL1/ELR_EL1/FAR_EL1, advances ELR_EL1 by one instruction only for the expected BRK, and returns with `eret`. IRQ, FIQ, and SError have distinct vector entries. The GICv3 backend wakes the boot CPU redistributor, enables the Group 1 EL1 physical timer PPI (INTID 30), configures the ICC system-register interface, and acknowledges/EOIs interrupts. The Generic Timer programs periodic `CNTP_TVAL_EL0` ticks from `CNTFRQ_EL0`; IRQ delivery remains masked until the vector table and GIC are ready, then the IRQ handler preserves/restores x0–x30 and rearms the timer. FIQ and SError remain fail-stop during this first stage. This is **not yet the full FLX kernel port**: the existing x86_64 `bootloader_api` entry point, memory initialization, timer/GIC, and scheduler are not wired into this image. Do not describe AArch64 as feature-complete or generally bootable until those stages are integrated and tested.
 
 ## RISC-V QEMU `virt` smoke
 
 `flx-riscv64-qemu-smoke` is a standalone ELF entered by OpenSBI in S-mode. It installs a private
-boot stack, validates the hart/DTB handoff, probes SBI TIME, and programs a one-shot timer before
-idling with interrupts masked. Run it with `bash tools/ci/check_riscv64_qemu.sh 20`. This validates
-the QEMU/OpenSBI handoff and SBI call path only: no full-kernel entry, trap dispatcher, timer IRQ
-delivery, PLIC, Sv39 or scheduler is included.
+boot stack, parses the actual hart/DTB handoff, and validates the root DTB memory ranges as a
+description. Those ranges are not allocator input until firmware and kernel reservations have
+been subtracted. The smoke probes SBI Base extension support for TIME through the shared
+architecture backend and programs a one-shot timer before idling with interrupts masked. Run it
+with `bash tools/ci/check_riscv64_qemu.sh 20`. This validates the QEMU/OpenSBI handoff and SBI
+call path only: no full-kernel entry, trap dispatcher, timer IRQ delivery, PLIC, Sv39 or scheduler
+is included.
 
 ## Validation levels
 

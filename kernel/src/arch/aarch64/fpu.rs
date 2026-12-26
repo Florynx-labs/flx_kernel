@@ -19,7 +19,11 @@ pub struct FpState {
 
 impl FpState {
     pub const fn zeroed() -> Self {
-        Self { vectors: [0; 32], fpcr: 0, fpsr: 0 }
+        Self {
+            vectors: [0; 32],
+            fpcr: 0,
+            fpsr: 0,
+        }
     }
 }
 /// Enable EL1 access to FP/ASIMD when the CPU implements the feature.
@@ -27,10 +31,14 @@ impl FpState {
 pub fn enable_access() -> bool {
     let features: u64;
     // SAFETY: ID_AA64PFR0_EL1 is a read-only feature register.
-    unsafe { core::arch::asm!("mrs {v}, id_aa64pfr0_el1", v = out(reg) features, options(nomem, nostack, preserves_flags)); }
+    unsafe {
+        core::arch::asm!("mrs {v}, id_aa64pfr0_el1", v = out(reg) features, options(nomem, nostack, preserves_flags));
+    }
     let fp_field = (features >> 16) & 0xf;
     let simd_field = (features >> 20) & 0xf;
-    if fp_field == 0xf || simd_field == 0xf { return false; }
+    if fp_field == 0xf || simd_field == 0xf {
+        return false;
+    }
     let cpacr: u64;
     // SAFETY: CPACR_EL1 is writable at EL1; FPEN=0b11 grants EL0/EL1 access.
     unsafe {
@@ -42,7 +50,9 @@ pub fn enable_access() -> bool {
 }
 
 impl Default for FpState {
-    fn default() -> Self { Self::zeroed() }
+    fn default() -> Self {
+        Self::zeroed()
+    }
 }
 const _: () = assert!(core::mem::size_of::<FpState>() == 528);
 
@@ -115,7 +125,9 @@ extern "C" {
 #[cfg(target_arch = "aarch64")]
 pub unsafe fn save(state: *mut FpState) {
     // SAFETY: caller provides the valid state buffer and excludes concurrent access.
-    unsafe { __flx_aarch64_fpu_save(state); }
+    unsafe {
+        __flx_aarch64_fpu_save(state);
+    }
 }
 
 /// Restore this CPU's user FP/SIMD register file.
@@ -125,5 +137,7 @@ pub unsafe fn save(state: *mut FpState) {
 #[cfg(target_arch = "aarch64")]
 pub unsafe fn restore(state: *const FpState) {
     // SAFETY: caller provides the valid state buffer and excludes concurrent mutation.
-    unsafe { __flx_aarch64_fpu_restore(state); }
+    unsafe {
+        __flx_aarch64_fpu_restore(state);
+    }
 }

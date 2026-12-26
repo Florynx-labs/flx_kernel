@@ -18,7 +18,7 @@ FLX already has architecture contracts in kernel/src/arch/interface.rs, target s
 | kernel/src/arch/aarch64/boot.rs | AArch64 boot adapter | Port after confirming FLX UEFI and QEMU entry contracts; preserve x86 boot. |
 | kernel/src/arch/aarch64/exceptions.rs | Existing arch/aarch64/exceptions.rs | Compare vector frame layouts and dispatch semantics; merge only after ABI review. |
 | kernel/src/arch/aarch64/context.rs | AArch64 task context backend | Port after FLX thread ABI and FPU policy are defined. |
-| kernel/src/arch/aarch64/mmu.rs | AArch64 page-table backend | Adapt descriptors, MAIR/TCR, W^X, ASIDs and TLB shootdown; never share x86 PTE encoding. |
+| kernel/src/arch/aarch64/mmu.rs | AArch64 page-table backend | FLX now has a separate 4 KiB TTBR0 tree, MAIR/TCR, W^X, ASIDs and local TLB invalidation. Integrate its table/ASID ownership with the neutral boot and process lifecycle; never share x86 PTE encoding. |
 | kernel/src/arch/aarch64/gic/* | Existing AArch64 GIC backend | Port DTB-discovered GICv2/v3 support; remove fixed QEMU addresses only after MMIO mapping exists. |
 | kernel/src/arch/aarch64/timer.rs | Existing AArch64 timer backend | Adopt deadline/tickless API after the scheduler timer contract is architecture-neutral. |
 | kernel/src/arch/aarch64/psci.rs | AArch64 SMP/power backend | Adapt conduit discovery and PSCI calls to FLX firmware/device-tree parser. |
@@ -30,7 +30,7 @@ FLX already has architecture contracts in kernel/src/arch/interface.rs, target s
 ## Implemented on this branch
 
 - `cpu_ext.rs`: IRQ save/restore, TPIDR_EL1, DIT/PAN feature probes, cache-line query, barriers and WFI.
-- `mmu.rs`: physical-address/ASID feature detection, 4 KiB/48-bit TCR and MAIR setup, TTBR root install, WXN enablement, local TLBI and ASID allocation/release. 52-bit LPA2 is explicitly rejected until its descriptor format is implemented.
+- `mmu.rs`: physical-address/ASID feature detection, 4 KiB/48-bit TCR and MAIR setup, TTBR root install, WXN enablement, local TLBI, validated ASID allocation/release, and an owned 4 KiB TTBR0 tree with map/translate/unmap and reclamation. The UEFI smoke now exercises hardware ASID allocate/release. 52-bit LPA2 is explicitly rejected until its descriptor format is implemented.
 - `context.rs`: AAPCS64 callee-saved context switch and new-thread trampoline.
 - `fpu.rs`: FP/ASIMD feature gate, CPACR_EL1 access enablement and 528-byte V-register/FPCR/FPSR save/restore. Scheduler integration and soft-float enforcement remain required.
 - `psci.rs`: HVC/SMC conduit selection, PSCI version and CPU_ON/system power calls; `boot/aarch64.rs` adapts the validated DTB PSCI node into that interface.

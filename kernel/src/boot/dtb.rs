@@ -26,6 +26,7 @@ pub enum DtbError {
     ExcessiveDepth,
     UnsupportedCellWidth,
     InvalidRegProperty,
+    MissingMemoryNode,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -35,6 +36,7 @@ pub struct RegisterRange {
 }
 
 /// Validated iterator over a device node's `reg` tuples.
+#[derive(Debug, Clone, Copy)]
 pub struct RegisterRangeIter<'a> {
     bytes: &'a [u8],
     address_cells: usize,
@@ -48,7 +50,9 @@ impl Iterator for RegisterRangeIter<'_> {
         let address_bytes = self.address_cells * 4;
         let size_bytes = self.size_cells * 4;
         let tuple_bytes = address_bytes + size_bytes;
-        if self.bytes.is_empty() { return None; }
+        if self.bytes.is_empty() {
+            return None;
+        }
         let (tuple, rest) = self.bytes.split_at(tuple_bytes);
         self.bytes = rest;
         Some(RegisterRange {
@@ -209,12 +213,29 @@ impl<'a> DeviceTree<'a> {
         &self,
         compatible: &str,
     ) -> Result<RegisterRangeIter<'a>, DtbError> {
+        let bytes = self
+            .compatible_property(compatible, "reg")
+            .ok_or(DtbError::InvalidRegProperty)?;
+        self.decode_register_ranges(bytes)
+    }
+
+    /// Decodes the root bus memory node's `reg` ranges.
+    ///
+    /// This returns described RAM ranges only. Platform code must subtract firmware,
+    /// kernel-image, initrd, and `/reserved-memory` reservations before using any range
+    /// as allocatable memory.
+    pub fn memory_register_ranges(&self) -> Result<RegisterRangeIter<'a>, DtbError> {
+        let bytes = self
+            .root_child_property("device_type", b"memory", "reg")
+            .ok_or(DtbError::MissingMemoryNode)?;
+        self.decode_register_ranges(bytes)
+    }
+
+    fn decode_register_ranges(&self, bytes: &'a [u8]) -> Result<RegisterRangeIter<'a>, DtbError> {
         let address_cells = decode_cell_count(self.root_property("#address-cells"))?;
         let size_cells = decode_cell_count(self.root_property("#size-cells"))?;
-        let bytes = self.compatible_property(compatible, "reg")
-            .ok_or(DtbError::InvalidRegProperty)?;
         let tuple_bytes = (address_cells + size_cells) * 4;
-        if bytes.is_empty() || bytes.len() % tuple_bytes != 0 {
+        if tuple_bytes == 0 || bytes.is_empty() || bytes.len() % tuple_bytes != 0 {
             return Err(DtbError::InvalidRegProperty);
         }
         for tuple in bytes.chunks_exact(tuple_bytes) {
@@ -227,7 +248,70 @@ impl<'a> DeviceTree<'a> {
                 return Err(DtbError::InvalidRegProperty);
             }
         }
-        Ok(RegisterRangeIter { bytes, address_cells, size_cells })
+        Ok(RegisterRangeIter {
+            bytes,
+            address_cells,
+            size_cells,
+        })
+    }
+
+    /// Gets a property from a direct child of the root selected by another property value.
+    fn root_child_property(
+        &self,
+        selector_name: &str,
+        selector_value: &[u8],
+        result_name: &str,
+    ) -> Option<&'a [u8]> {
+        let mut cursor = 0usize;
+        let mut depth = 0usize;
+        let mut child_matches = false;
+        let mut result = None;
+        while cursor < self.structure.len() {
+            let token = be_u32(self.structure.get(cursor..cursor.checked_add(4)?)?);
+            cursor += 4;
+            match token {
+                FDT_BEGIN_NODE => {
+                    let end = self.structure.get(cursor..)?.iter().position(|b| *b == 0)? + cursor;
+                    cursor = align4(end.checked_add(1)?).ok()?;
+                    if depth == 1 {
+                        child_matches = false;
+                        result = None;
+                    }
+                    depth += 1;
+                }
+                FDT_END_NODE => {
+                    if depth == 2 && child_matches {
+                        return result;
+                    }
+                    depth = depth.checked_sub(1)?;
+                }
+                FDT_PROP => {
+                    let header = self.structure.get(cursor..cursor.checked_add(8)?)?;
+                    let length = be_u32(&header[..4]) as usize;
+                    let name_offset = be_u32(&header[4..8]) as usize;
+                    cursor += 8;
+                    let end = cursor.checked_add(length)?;
+                    let value = self.structure.get(cursor..end)?;
+                    let names = self.strings.get(name_offset..)?;
+                    let name_len = names.iter().position(|b| *b == 0)?;
+                    let name = core::str::from_utf8(&names[..name_len]).ok()?;
+                    if depth == 2 {
+                        if name == selector_name
+                            && value.split(|byte| *byte == 0).next()? == selector_value
+                        {
+                            child_matches = true;
+                        } else if name == result_name {
+                            result = Some(value);
+                        }
+                    }
+                    cursor = align4(end).ok()?;
+                }
+                FDT_NOP => {}
+                FDT_END => return None,
+                _ => return None,
+            }
+        }
+        None
     }
 
     /// Finds a property on the first node whose `compatible` list contains `compatible`.
@@ -235,11 +319,7 @@ impl<'a> DeviceTree<'a> {
     /// The returned bytes are borrowed from the validated FDT. Cells and address ranges stay
     /// encoded as big-endian bytes; platform code must interpret them using the parent node's
     /// `#address-cells` and `#size-cells` values.
-    pub fn compatible_property(
-        &self,
-        compatible: &str,
-        property_name: &str,
-    ) -> Option<&'a [u8]> {
+    pub fn compatible_property(&self, compatible: &str, property_name: &str) -> Option<&'a [u8]> {
         let mut stack: [Option<NodeSearchFrame<'a>>; MAX_TREE_DEPTH] = [None; MAX_TREE_DEPTH];
         let mut depth = 0usize;
         let mut cursor = 0usize;
@@ -249,10 +329,18 @@ impl<'a> DeviceTree<'a> {
             cursor += 4;
             match token {
                 FDT_BEGIN_NODE => {
-                    let name_end = self.structure.get(cursor..)?.iter().position(|byte| *byte == 0)? + cursor;
+                    let name_end = self
+                        .structure
+                        .get(cursor..)?
+                        .iter()
+                        .position(|byte| *byte == 0)?
+                        + cursor;
                     cursor = align4(name_end.checked_add(1)?).ok()?;
                     let slot = stack.get_mut(depth)?;
-                    *slot = Some(NodeSearchFrame { compatible: false, property: None });
+                    *slot = Some(NodeSearchFrame {
+                        compatible: false,
+                        property: None,
+                    });
                     depth += 1;
                 }
                 FDT_END_NODE => {
@@ -381,10 +469,11 @@ impl<'a> DeviceTree<'a> {
     }
 }
 
-
 fn decode_cell_count(value: Option<&[u8]>) -> Result<usize, DtbError> {
     let bytes = value.ok_or(DtbError::UnsupportedCellWidth)?;
-    if bytes.len() != 4 { return Err(DtbError::UnsupportedCellWidth); }
+    if bytes.len() != 4 {
+        return Err(DtbError::UnsupportedCellWidth);
+    }
     match be_u32(bytes) {
         1 => Ok(1),
         2 => Ok(2),
@@ -482,7 +571,9 @@ mod tests {
         structure.extend_from_slice(&[0, 0, 0, 0]);
         structure.extend_from_slice(&1u32.to_be_bytes()); // uart node
         structure.extend_from_slice(b"serial@9000000\0");
-        while structure.len() % 4 != 0 { structure.push(0); }
+        while structure.len() % 4 != 0 {
+            structure.push(0);
+        }
         structure.extend_from_slice(&3u32.to_be_bytes()); // reg first: order is arbitrary
         structure.extend_from_slice(&8u32.to_be_bytes());
         structure.extend_from_slice(&11u32.to_be_bytes()); // name offset of reg
@@ -492,20 +583,22 @@ mod tests {
         structure.extend_from_slice(&24u32.to_be_bytes());
         structure.extend_from_slice(&0u32.to_be_bytes());
         structure.extend_from_slice(b"arm,pl011\0arm,primecell\0");
-        while structure.len() % 4 != 0 { structure.push(0); }
+        while structure.len() % 4 != 0 {
+            structure.push(0);
+        }
         structure.extend_from_slice(&2u32.to_be_bytes()); // end uart
         structure.extend_from_slice(&2u32.to_be_bytes()); // end root
         structure.extend_from_slice(&9u32.to_be_bytes());
         let tree = blob(&structure, b"compatible\0reg\0", &[0u8; 16]);
         let parsed = DeviceTree::parse(&tree).unwrap();
 
-        assert_eq!(parsed.compatible_property("arm,pl011", "reg"), Some(&[
-            0x09, 0x00, 0x00, 0x00, 0x00, 0x00, 0x10, 0x00,
-        ][..]));
+        assert_eq!(
+            parsed.compatible_property("arm,pl011", "reg"),
+            Some(&[0x09, 0x00, 0x00, 0x00, 0x00, 0x00, 0x10, 0x00,][..])
+        );
         assert_eq!(parsed.compatible_property("arm,pl011", "interrupts"), None);
         assert_eq!(parsed.compatible_property("snps,dw-apb-uart", "reg"), None);
     }
-
 
     #[test]
     fn decodes_root_bus_register_ranges_without_truncating_64_bit_addresses() {
@@ -528,12 +621,16 @@ mod tests {
         structure.extend_from_slice(&2u32.to_be_bytes());
         structure.extend_from_slice(&1u32.to_be_bytes());
         structure.extend_from_slice(b"intc@108000000\0");
-        while structure.len() % 4 != 0 { structure.push(0); }
+        while structure.len() % 4 != 0 {
+            structure.push(0);
+        }
         structure.extend_from_slice(&3u32.to_be_bytes());
         structure.extend_from_slice(&11u32.to_be_bytes());
         structure.extend_from_slice(&compatible_name.to_be_bytes());
         structure.extend_from_slice(b"arm,gic-v3\0");
-        while structure.len() % 4 != 0 { structure.push(0); }
+        while structure.len() % 4 != 0 {
+            structure.push(0);
+        }
         structure.extend_from_slice(&3u32.to_be_bytes());
         structure.extend_from_slice(&16u32.to_be_bytes());
         structure.extend_from_slice(&reg_name.to_be_bytes());
@@ -544,11 +641,17 @@ mod tests {
         structure.extend_from_slice(&9u32.to_be_bytes());
         let tree = blob(&structure, strings, &[0u8; 16]);
         let parsed = DeviceTree::parse(&tree).unwrap();
-        let ranges = parsed.compatible_register_ranges("arm,gic-v3").unwrap().collect::<Vec<_>>();
-        assert_eq!(ranges, [super::RegisterRange {
-            address: 0x0000_0001_0800_0000,
-            size: 0x1_0000,
-        }]);
+        let ranges = parsed
+            .compatible_register_ranges("arm,gic-v3")
+            .unwrap()
+            .collect::<Vec<_>>();
+        assert_eq!(
+            ranges,
+            [super::RegisterRange {
+                address: 0x0000_0001_0800_0000,
+                size: 0x1_0000,
+            }]
+        );
     }
 
     #[test]

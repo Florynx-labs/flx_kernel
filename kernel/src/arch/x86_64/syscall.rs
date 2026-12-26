@@ -52,7 +52,8 @@ fn dispatch(frame: &mut InterruptFrame) {
                 return;
             }
             let mut bytes = [0u8; MAX_WRITE_BYTES];
-            if crate::mm::process::copy_from_current_user(frame.rsi, &mut bytes[..length]).is_err() {
+            if crate::mm::process::copy_from_current_user(frame.rsi, &mut bytes[..length]).is_err()
+            {
                 frame.rax = EFAULT as u64;
                 return;
             }
@@ -83,7 +84,9 @@ fn verify_growth_heap_after_cr3() -> bool {
         return false;
     }
     // SAFETY: allocation came from this allocator with this exact layout.
-    unsafe { crate::GLOBAL_ALLOCATOR.deallocate(allocation, layout); }
+    unsafe {
+        crate::GLOBAL_ALLOCATOR.deallocate(allocation, layout);
+    }
     crate::serial_println!("[OK   ] Kernel growth heap accessible after Ring 3 CR3 switch");
     true
 }
@@ -94,9 +97,25 @@ mod tests {
 
     fn frame(number: u64) -> InterruptFrame {
         InterruptFrame {
-            r15: 0, r14: 0, r13: 0, r12: 0, r11: 0, r10: 0, r9: 0, r8: 0,
-            rdi: 0, rsi: 0, rbp: 0, rdx: 0, rcx: 0, rbx: 0, rax: number,
-            vector: SYSCALL_VECTOR as u64, error_code: 0, rip: 0x400000, cs: 0x23,
+            r15: 0,
+            r14: 0,
+            r13: 0,
+            r12: 0,
+            r11: 0,
+            r10: 0,
+            r9: 0,
+            r8: 0,
+            rdi: 0,
+            rsi: 0,
+            rbp: 0,
+            rdx: 0,
+            rcx: 0,
+            rbx: 0,
+            rax: number,
+            vector: SYSCALL_VECTOR as u64,
+            error_code: 0,
+            rip: 0x400000,
+            cs: 0x23,
             rflags: 0x202,
         }
     }
@@ -131,19 +150,81 @@ mod tests {
         assert_eq!(f.rax as i64, EINVAL);
     }
 
-    #[test] fn exit_returns_enosys_until_user_tasks_can_be_reaped(){let mut f=frame(SYS_EXIT);dispatch(&mut f);assert_eq!(f.rax as i64,ENOSYS);}
+    #[test]
+    fn exit_returns_enosys_until_user_tasks_can_be_reaped() {
+        let mut f = frame(SYS_EXIT);
+        dispatch(&mut f);
+        assert_eq!(f.rax as i64, ENOSYS);
+    }
 
-    #[test] fn write_rejects_unmapped_user_buffer(){let mut f=frame(SYS_WRITE);f.rdi=1;f.rsi=0;f.rdx=1;dispatch(&mut f);assert_eq!(f.rax as i64,EFAULT);}
+    #[test]
+    fn write_rejects_unmapped_user_buffer() {
+        let mut f = frame(SYS_WRITE);
+        f.rdi = 1;
+        f.rsi = 0;
+        f.rdx = 1;
+        dispatch(&mut f);
+        assert_eq!(f.rax as i64, EFAULT);
+    }
 
-    #[test] fn write_accepts_stderr_descriptor_before_pointer_validation(){let mut f=frame(SYS_WRITE);f.rdi=2;f.rsi=0;f.rdx=1;dispatch(&mut f);assert_eq!(f.rax as i64,EFAULT);}
+    #[test]
+    fn write_accepts_stderr_descriptor_before_pointer_validation() {
+        let mut f = frame(SYS_WRITE);
+        f.rdi = 2;
+        f.rsi = 0;
+        f.rdx = 1;
+        dispatch(&mut f);
+        assert_eq!(f.rax as i64, EFAULT);
+    }
 
-    #[test] fn write_rejects_bad_descriptor_before_length(){let mut f=frame(SYS_WRITE);f.rdi=3;f.rdx=u64::MAX;dispatch(&mut f);assert_eq!(f.rax as i64,EBADF);}
+    #[test]
+    fn write_rejects_bad_descriptor_before_length() {
+        let mut f = frame(SYS_WRITE);
+        f.rdi = 3;
+        f.rdx = u64::MAX;
+        dispatch(&mut f);
+        assert_eq!(f.rax as i64, EBADF);
+    }
 
-    #[test] fn getpid_ignores_argument_registers(){let mut f=frame(SYS_GETPID);f.rdi=u64::MAX;f.rsi=0xdead_beef;f.rdx=1024;dispatch(&mut f);assert_eq!(f.rax,1);}
+    #[test]
+    fn getpid_ignores_argument_registers() {
+        let mut f = frame(SYS_GETPID);
+        f.rdi = u64::MAX;
+        f.rsi = 0xdead_beef;
+        f.rdx = 1024;
+        dispatch(&mut f);
+        assert_eq!(f.rax, 1);
+    }
 
-    #[test] fn unknown_syscall_preserves_argument_registers(){let mut f=frame(u64::MAX);f.rdi=0x1111;f.rsi=0x2222;f.rdx=0x3333;dispatch(&mut f);assert_eq!(f.rax as i64,ENOSYS);assert_eq!(f.rdi,0x1111);assert_eq!(f.rsi,0x2222);assert_eq!(f.rdx,0x3333);}
+    #[test]
+    fn unknown_syscall_preserves_argument_registers() {
+        let mut f = frame(u64::MAX);
+        f.rdi = 0x1111;
+        f.rsi = 0x2222;
+        f.rdx = 0x3333;
+        dispatch(&mut f);
+        assert_eq!(f.rax as i64, ENOSYS);
+        assert_eq!(f.rdi, 0x1111);
+        assert_eq!(f.rsi, 0x2222);
+        assert_eq!(f.rdx, 0x3333);
+    }
 
-    #[test] fn write_returns_efault_without_active_process(){let mut f=frame(SYS_WRITE);f.rdi=1;f.rsi=0x400000;f.rdx=8;dispatch(&mut f);assert_eq!(f.rax as i64,EFAULT);}
+    #[test]
+    fn write_returns_efault_without_active_process() {
+        let mut f = frame(SYS_WRITE);
+        f.rdi = 1;
+        f.rsi = 0x400000;
+        f.rdx = 8;
+        dispatch(&mut f);
+        assert_eq!(f.rax as i64, EFAULT);
+    }
 
-    #[test] fn write_rejects_length_just_over_limit(){let mut f=frame(SYS_WRITE);f.rdi=1;f.rdx=(MAX_WRITE_BYTES+1) as u64;dispatch(&mut f);assert_eq!(f.rax as i64,EINVAL);}
+    #[test]
+    fn write_rejects_length_just_over_limit() {
+        let mut f = frame(SYS_WRITE);
+        f.rdi = 1;
+        f.rdx = (MAX_WRITE_BYTES + 1) as u64;
+        dispatch(&mut f);
+        assert_eq!(f.rax as i64, EINVAL);
+    }
 }

@@ -52,9 +52,17 @@ impl MadtInfo {
             local_apic_address: 0,
             cpu_apic_ids: [0; MAX_CPUS],
             cpu_count: 0,
-            io_apics: [IoApicInfo { id: 0, address: 0, gsi_base: 0 }; MAX_IO_APICS],
+            io_apics: [IoApicInfo {
+                id: 0,
+                address: 0,
+                gsi_base: 0,
+            }; MAX_IO_APICS],
             io_apic_count: 0,
-            irq_overrides: [IrqOverride { source: 0, gsi: 0, flags: 0 }; MAX_OVERRIDES],
+            irq_overrides: [IrqOverride {
+                source: 0,
+                gsi: 0,
+                flags: 0,
+            }; MAX_OVERRIDES],
             irq_override_count: 0,
         }
     }
@@ -89,7 +97,11 @@ pub fn discover_with(
             return Err(AcpiError::InvalidRsdp);
         }
         let xsdt = le_u64(&full[24..32]);
-        if xsdt != 0 { (xsdt, *b"XSDT") } else { (le_u32(&full[16..20]) as u64, *b"RSDT") }
+        if xsdt != 0 {
+            (xsdt, *b"XSDT")
+        } else {
+            (le_u32(&full[16..20]) as u64, *b"RSDT")
+        }
     } else {
         (le_u32(&rsdp[16..20]) as u64, *b"RSDT")
     };
@@ -107,8 +119,14 @@ pub fn discover_with(
         return Err(AcpiError::InvalidRootTable);
     }
     for entry in entries.chunks_exact(entry_size) {
-        let address = if entry_size == 8 { le_u64(entry) } else { le_u32(entry) as u64 };
-        if address == 0 { continue; }
+        let address = if entry_size == 8 {
+            le_u64(entry)
+        } else {
+            le_u32(entry) as u64
+        };
+        if address == 0 {
+            continue;
+        }
         let table = read_sdt(address, &mut read)?;
         if table.signature == *b"APIC" {
             return parse_madt(&table.bytes[..table.length]);
@@ -124,7 +142,11 @@ struct Sdt {
 }
 
 fn read_sdt(address: u64, read: &mut impl FnMut(u64, &mut [u8]) -> bool) -> Result<Sdt, AcpiError> {
-    let mut table = Sdt { bytes: [0; MAX_TABLE_LEN], length: 0, signature: [0; 4] };
+    let mut table = Sdt {
+        bytes: [0; MAX_TABLE_LEN],
+        length: 0,
+        signature: [0; 4],
+    };
     if !read(address, &mut table.bytes[..SDT_HEADER_LEN]) {
         return Err(AcpiError::ReadFailed);
     }
@@ -133,7 +155,9 @@ fn read_sdt(address: u64, read: &mut impl FnMut(u64, &mut [u8]) -> bool) -> Resu
     if !(SDT_HEADER_LEN..=MAX_TABLE_LEN).contains(&table.length) {
         return Err(AcpiError::InvalidRootTable);
     }
-    if !read(address, &mut table.bytes[..table.length]) || !checksum_ok(&table.bytes[..table.length]) {
+    if !read(address, &mut table.bytes[..table.length])
+        || !checksum_ok(&table.bytes[..table.length])
+    {
         return Err(AcpiError::InvalidRootTable);
     }
     Ok(table)
@@ -152,23 +176,33 @@ fn parse_madt(bytes: &[u8]) -> Result<MadtInfo, AcpiError> {
     result.local_apic_address = le_u32(&bytes[SDT_HEADER_LEN..SDT_HEADER_LEN + 4]);
     let mut cursor = SDT_HEADER_LEN + 8;
     while cursor < bytes.len() {
-        if bytes.len() - cursor < 2 { return Err(AcpiError::InvalidMadT); }
+        if bytes.len() - cursor < 2 {
+            return Err(AcpiError::InvalidMadT);
+        }
         let kind = bytes[cursor];
         let length = bytes[cursor + 1] as usize;
-        if length < 2 || length > bytes.len() - cursor { return Err(AcpiError::InvalidMadT); }
+        if length < 2 || length > bytes.len() - cursor {
+            return Err(AcpiError::InvalidMadT);
+        }
         let entry = &bytes[cursor..cursor + length];
         match kind {
             0 if length == 8 => {
                 if le_u32(&entry[4..8]) & 3 != 0 {
-                    if result.cpu_count == MAX_CPUS { return Err(AcpiError::EntryOverflow); }
+                    if result.cpu_count == MAX_CPUS {
+                        return Err(AcpiError::EntryOverflow);
+                    }
                     result.cpu_apic_ids[result.cpu_count] = entry[3] as u32;
                     result.cpu_count += 1;
                 }
             }
             1 if length == 12 => {
-                if result.io_apic_count == MAX_IO_APICS { return Err(AcpiError::EntryOverflow); }
+                if result.io_apic_count == MAX_IO_APICS {
+                    return Err(AcpiError::EntryOverflow);
+                }
                 result.io_apics[result.io_apic_count] = IoApicInfo {
-                    id: entry[2], address: le_u32(&entry[4..8]), gsi_base: le_u32(&entry[8..12]),
+                    id: entry[2],
+                    address: le_u32(&entry[4..8]),
+                    gsi_base: le_u32(&entry[8..12]),
                 };
                 result.io_apic_count += 1;
             }
@@ -179,15 +213,21 @@ fn parse_madt(bytes: &[u8]) -> Result<MadtInfo, AcpiError> {
                 if flags & !0b1111 != 0 || polarity == 0b10 || trigger == 0b10 {
                     return Err(AcpiError::InvalidMadT);
                 }
-                if result.irq_override_count == MAX_OVERRIDES { return Err(AcpiError::EntryOverflow); }
+                if result.irq_override_count == MAX_OVERRIDES {
+                    return Err(AcpiError::EntryOverflow);
+                }
                 result.irq_overrides[result.irq_override_count] = IrqOverride {
-                    source: entry[3], gsi: le_u32(&entry[4..8]), flags,
+                    source: entry[3],
+                    gsi: le_u32(&entry[4..8]),
+                    flags,
                 };
                 result.irq_override_count += 1;
             }
             9 if length == 16 => {
                 if le_u32(&entry[8..12]) & 3 != 0 {
-                    if result.cpu_count == MAX_CPUS { return Err(AcpiError::EntryOverflow); }
+                    if result.cpu_count == MAX_CPUS {
+                        return Err(AcpiError::EntryOverflow);
+                    }
                     result.cpu_apic_ids[result.cpu_count] = le_u32(&entry[4..8]);
                     result.cpu_count += 1;
                 }
@@ -203,20 +243,41 @@ fn parse_madt(bytes: &[u8]) -> Result<MadtInfo, AcpiError> {
     Ok(result)
 }
 
-fn checksum_ok(bytes: &[u8]) -> bool { bytes.iter().fold(0u8, |sum, byte| sum.wrapping_add(*byte)) == 0 }
-fn le_u16(bytes: &[u8]) -> u16 { u16::from_le_bytes([bytes[0], bytes[1]]) }
-fn le_u32(bytes: &[u8]) -> u32 { u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]) }
-fn le_u64(bytes: &[u8]) -> u64 { u64::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3], bytes[4], bytes[5], bytes[6], bytes[7]]) }
+fn checksum_ok(bytes: &[u8]) -> bool {
+    bytes.iter().fold(0u8, |sum, byte| sum.wrapping_add(*byte)) == 0
+}
+fn le_u16(bytes: &[u8]) -> u16 {
+    u16::from_le_bytes([bytes[0], bytes[1]])
+}
+fn le_u32(bytes: &[u8]) -> u32 {
+    u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]])
+}
+fn le_u64(bytes: &[u8]) -> u64 {
+    u64::from_le_bytes([
+        bytes[0], bytes[1], bytes[2], bytes[3], bytes[4], bytes[5], bytes[6], bytes[7],
+    ])
+}
 
 /// Discovers platform topology from the bootloader-provided physical memory map.
 ///
 /// # Safety
 /// `physical_memory_offset` must identify a valid linear map covering ACPI firmware tables.
-pub unsafe fn discover(rsdp_address: u64, physical_memory_offset: u64) -> Result<MadtInfo, AcpiError> {
+pub unsafe fn discover(
+    rsdp_address: u64,
+    physical_memory_offset: u64,
+) -> Result<MadtInfo, AcpiError> {
     discover_with(rsdp_address, |physical, output| {
-        let Some(virtual_address) = physical_memory_offset.checked_add(physical) else { return false; };
+        let Some(virtual_address) = physical_memory_offset.checked_add(physical) else {
+            return false;
+        };
         // SAFETY: Caller guarantees this physical map is valid; all reads are bounded by output.
-        unsafe { core::ptr::copy_nonoverlapping(virtual_address as *const u8, output.as_mut_ptr(), output.len()); }
+        unsafe {
+            core::ptr::copy_nonoverlapping(
+                virtual_address as *const u8,
+                output.as_mut_ptr(),
+                output.len(),
+            );
+        }
         true
     })
 }

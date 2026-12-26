@@ -28,6 +28,9 @@ class PciDriverContractTests(unittest.TestCase):
         self.assertIn("pub fn find(vendor_id: u16, device_id: u16)", PCI)
         self.assertIn("pub fn bar(&self, index: usize) -> Option<PciBar>", PCI)
         self.assertIn("Memory64 { base: u64", PCI)
+        self.assertIn("PciCapabilityList::parse", PCI)
+        self.assertIn("PciCapabilityError::Cycle", PCI)
+        self.assertIn("MAX_PCI_CAPABILITIES: usize = 48", PCI)
 
     def test_scanner_never_writes_config_and_driver_enables_dma_explicitly(self):
         scanner = PCI[PCI.index("pub fn init()"):PCI.index("fn record_device")]
@@ -39,10 +42,12 @@ class PciDriverContractTests(unittest.TestCase):
 
     def test_boot_path_runs_and_checks_pci_discovery(self):
         self.assertIn("drivers::pci::init()", MAIN)
+        self.assertIn('"PCI capabilities ({} conventional entries; malformed lists: 0)"', MAIN)
         self.assertIn("device.bar(bar_index).is_some()", MAIN)
         self.assertIn("device.class_code == 0x03", MAIN)
         self.assertIn("GOP console only", MAIN)
         self.assertIn('require "[OK   ] PCI inventory ("', BOOT)
+        self.assertIn('require "[OK   ] PCI capabilities ("', BOOT)
         self.assertIn('require "[OK   ] PCI BAR decode ("', BOOT)
 
 

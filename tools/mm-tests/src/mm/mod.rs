@@ -8,6 +8,9 @@ pub mod elf_loader;
 #[path = "../../../../kernel/src/mm/mapper.rs"]
 pub mod mapper;
 
+#[path = "../../../../kernel/src/mm/mmio.rs"]
+pub mod mmio;
+
 #[path = "../../../../kernel/src/mm/frame.rs"]
 pub mod frame;
 

@@ -46,8 +46,8 @@ impl UserProcess {
     pub unsafe fn prepare(bytes: &[u8], phys_offset: u64) -> Result<Self, ProcessError> {
         // SAFETY: forwarded contract guarantees the bootloader physical mapping is valid.
 
-        let mut address_space = unsafe { AddressSpace::new(phys_offset) }
-            .map_err(ProcessError::AddressSpace)?;
+        let mut address_space =
+            unsafe { AddressSpace::new(phys_offset) }.map_err(ProcessError::AddressSpace)?;
 
         if let Err(error) = usermode::prepare_kernel_stack(&mut address_space) {
             // SAFETY: this newly created address space has not been activated.
@@ -73,7 +73,11 @@ impl UserProcess {
             }
         };
 
-        Ok(Self { address_space, entry, user_stack })
+        Ok(Self {
+            address_space,
+            entry,
+            user_stack,
+        })
     }
 
     pub fn entry(&self) -> u64 {
@@ -83,7 +87,6 @@ impl UserProcess {
     pub fn user_stack(&self) -> u64 {
         self.user_stack
     }
-
 
     pub fn mapped_user_pages(&self) -> usize {
         self.address_space.mapped_user_pages()
@@ -111,7 +114,9 @@ impl UserProcess {
         // by the single-task bring-up path and remains alive for the kernel lifetime.
         let address_space = unsafe { core::ptr::read(&process.address_space) };
         let storage = core::ptr::addr_of_mut!(CURRENT_ADDRESS_SPACE_STORAGE).cast::<AddressSpace>();
-        unsafe { storage.write(address_space); }
+        unsafe {
+            storage.write(address_space);
+        }
         CURRENT_ADDRESS_SPACE.store(storage, Ordering::Release);
 
         let root_phys = unsafe { (*storage).root_physical_address() };
@@ -130,7 +135,6 @@ impl UserProcess {
         unsafe { usermode::enter_user_mode(root_phys, entry, user_stack) }
     }
 }
-
 
 /// Copies a bounded byte range from the currently running user process into kernel memory.
 ///

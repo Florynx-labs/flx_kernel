@@ -211,8 +211,8 @@ fn init_device(
     let used_offset = align_up(descriptor_bytes + available_bytes, 4096)
         .ok_or(VirtioBlockError::QueueUnsupported)?;
     let used_bytes = 4 + queue_size * 8;
-    let buffer_offset = align_up(used_offset + used_bytes, 16)
-        .ok_or(VirtioBlockError::QueueUnsupported)?;
+    let buffer_offset =
+        align_up(used_offset + used_bytes, 16).ok_or(VirtioBlockError::QueueUnsupported)?;
     let header_offset = buffer_offset + MAX_TRANSFER_BYTES;
     let status_offset = header_offset + 16;
     if status_offset >= DMA_ARENA_SIZE {
@@ -284,7 +284,13 @@ fn init_device(
     }
 
     unsafe { write32(io_base, QUEUE_PFN, (arena_phys >> 12) as u32) };
-    unsafe { write8(io_base, DEVICE_STATUS, DEVICE_ACKNOWLEDGE | DEVICE_DRIVER | DEVICE_DRIVER_OK) };
+    unsafe {
+        write8(
+            io_base,
+            DEVICE_STATUS,
+            DEVICE_ACKNOWLEDGE | DEVICE_DRIVER | DEVICE_DRIVER_OK,
+        )
+    };
     if unsafe { read8(io_base, DEVICE_STATUS) } & DEVICE_DRIVER_OK == 0 {
         unsafe { write8(io_base, DEVICE_STATUS, 0) };
         return Err(VirtioBlockError::DeviceRejected);
@@ -317,7 +323,9 @@ pub fn read_sectors_from(
         return Err(VirtioBlockError::InvalidTransferLength);
     }
     let mut states = DEVICES.lock();
-    let state = states.get_mut(id.0).ok_or(VirtioBlockError::InvalidInstance)?;
+    let state = states
+        .get_mut(id.0)
+        .ok_or(VirtioBlockError::InvalidInstance)?;
     let device = state.as_mut().ok_or(VirtioBlockError::NotInitialized)?;
     let sector_count = (output.len() / SECTOR_SIZE) as u64;
     let Some(end_sector) = first_sector.checked_add(sector_count) else {
@@ -351,18 +359,9 @@ fn read_request(
             core::ptr::addr_of_mut!((*data_descriptor).length),
             output.len() as u32,
         );
-        core::ptr::write_volatile(
-            arena.add(device.header_offset).cast::<u32>(),
-            REQUEST_READ,
-        );
-        core::ptr::write_volatile(
-            arena.add(device.header_offset + 4).cast::<u32>(),
-            0,
-        );
-        core::ptr::write_volatile(
-            arena.add(device.header_offset + 8).cast::<u64>(),
-            sector,
-        );
+        core::ptr::write_volatile(arena.add(device.header_offset).cast::<u32>(), REQUEST_READ);
+        core::ptr::write_volatile(arena.add(device.header_offset + 4).cast::<u32>(), 0);
+        core::ptr::write_volatile(arena.add(device.header_offset + 8).cast::<u64>(), sector);
         core::ptr::write_volatile(arena.add(device.status_offset), STATUS_ERROR);
     }
 
@@ -371,7 +370,9 @@ fn read_request(
     let ring_slot = device.available_index % device.queue_size;
     unsafe {
         core::ptr::write_volatile(
-            arena.add(available_offset + 4 + ring_slot as usize * 2).cast::<u16>(),
+            arena
+                .add(available_offset + 4 + ring_slot as usize * 2)
+                .cast::<u16>(),
             0,
         );
     }
@@ -446,7 +447,9 @@ fn legacy_io_base(device: &PciDevice) -> Result<u16, VirtioBlockError> {
 }
 
 fn align_up(value: usize, alignment: usize) -> Option<usize> {
-    value.checked_add(alignment - 1).map(|value| value & !(alignment - 1))
+    value
+        .checked_add(alignment - 1)
+        .map(|value| value & !(alignment - 1))
 }
 
 unsafe fn read8(base: u16, offset: u16) -> u8 {

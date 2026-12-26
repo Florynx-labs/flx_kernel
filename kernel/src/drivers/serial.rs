@@ -3,9 +3,9 @@
 //! Provides bare-metal serial communication over standard PC x86 COM ports (COM1 = 0x3F8).
 //! Designed for low-latency kernel logging and early boot console output.
 
-use core::fmt;
 use crate::arch::x86_64::port::Port;
 use crate::sync::Spinlock;
+use core::fmt;
 
 /// Standard COM1 base I/O port address.
 pub const COM1_BASE: u16 = 0x3F8;

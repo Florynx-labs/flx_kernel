@@ -137,8 +137,7 @@ pub fn route_legacy_irq(
         .iter()
         .enumerate()
         .find(|(_, controller)| {
-            gsi >= controller.gsi_base
-                && gsi - controller.gsi_base < controller.redirection_entries
+            gsi >= controller.gsi_base && gsi - controller.gsi_base < controller.redirection_entries
         })
         .ok_or(IoApicError::GsiOverflow)?;
     let redirection = gsi - controller.gsi_base;
@@ -164,7 +163,11 @@ pub fn route_legacy_irq(
     // SAFETY: This controller's mapped MMIO page was validated by probe; index is in its GSI range.
     unsafe {
         write_register_locked(base, low_register as u8, low | (1 << 16));
-        write_register_locked(base, (low_register + 1) as u8, (destination_apic_id as u32) << 24);
+        write_register_locked(
+            base,
+            (low_register + 1) as u8,
+            (destination_apic_id as u32) << 24,
+        );
         write_register_locked(base, low_register as u8, low | (1 << 16));
         let observed_low = read_register_locked(base, low_register as u8);
         let observed_high = read_register_locked(base, (low_register + 1) as u8);
@@ -183,8 +186,7 @@ pub fn unmask_gsi(inventory: &IoApicInventory, gsi: u32) -> Result<(), IoApicErr
     let controller = inventory.controllers[..inventory.count]
         .iter()
         .find(|controller| {
-            gsi >= controller.gsi_base
-                && gsi - controller.gsi_base < controller.redirection_entries
+            gsi >= controller.gsi_base && gsi - controller.gsi_base < controller.redirection_entries
         })
         .ok_or(IoApicError::GsiOverflow)?;
     let low_register = 0x10u32 + (gsi - controller.gsi_base) * 2;
@@ -195,7 +197,11 @@ pub fn unmask_gsi(inventory: &IoApicInventory, gsi: u32) -> Result<(), IoApicErr
     // SAFETY: Controller MMIO page and redirection index came from a validated inventory.
     unsafe {
         let low = read_register_locked(controller.virtual_base, low_register as u8);
-        write_register_locked(controller.virtual_base, low_register as u8, low & !(1 << 16));
+        write_register_locked(
+            controller.virtual_base,
+            low_register as u8,
+            low & !(1 << 16),
+        );
         let observed = read_register_locked(controller.virtual_base, low_register as u8);
         if observed & (1 << 16) != 0 {
             return Err(IoApicError::ReadbackFailed);
@@ -209,8 +215,7 @@ pub fn mask_gsi(inventory: &IoApicInventory, gsi: u32) -> Result<(), IoApicError
     let controller = inventory.controllers[..inventory.count]
         .iter()
         .find(|controller| {
-            gsi >= controller.gsi_base
-                && gsi - controller.gsi_base < controller.redirection_entries
+            gsi >= controller.gsi_base && gsi - controller.gsi_base < controller.redirection_entries
         })
         .ok_or(IoApicError::GsiOverflow)?;
     let redirection = gsi - controller.gsi_base;

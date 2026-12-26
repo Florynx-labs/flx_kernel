@@ -35,24 +35,39 @@ pub enum PsciError {
 
 fn decode_error(code: i64) -> PsciError {
     match code {
-        -1 => PsciError::NotSupported, -2 => PsciError::InvalidParameters,
-        -3 => PsciError::Denied, -4 => PsciError::AlreadyOn,
-        -5 => PsciError::OnPending, -6 => PsciError::InternalFailure,
-        -7 => PsciError::NotPresent, -8 => PsciError::Disabled,
-        -9 => PsciError::InvalidAddress, other => PsciError::Unknown(other),
+        -1 => PsciError::NotSupported,
+        -2 => PsciError::InvalidParameters,
+        -3 => PsciError::Denied,
+        -4 => PsciError::AlreadyOn,
+        -5 => PsciError::OnPending,
+        -6 => PsciError::InternalFailure,
+        -7 => PsciError::NotPresent,
+        -8 => PsciError::Disabled,
+        -9 => PsciError::InvalidAddress,
+        other => PsciError::Unknown(other),
     }
 }
 
 /// Select the firmware conduit from the exact DTB `method` property bytes (`smc` or `hvc`).
 pub fn init_from_method(method: &[u8]) -> bool {
     let method = method.split(|b| *b == 0).next().unwrap_or(method);
-    let selected = if method == b"smc" { SMC } else if method == b"hvc" { HVC } else { NONE };
+    let selected = if method == b"smc" {
+        SMC
+    } else if method == b"hvc" {
+        HVC
+    } else {
+        NONE
+    };
     CONDUIT.store(selected, Ordering::Release);
     selected != NONE
 }
 
 pub fn conduit_name() -> &'static str {
-    match CONDUIT.load(Ordering::Acquire) { HVC => "hvc", SMC => "smc", _ => "none" }
+    match CONDUIT.load(Ordering::Acquire) {
+        HVC => "hvc",
+        SMC => "smc",
+        _ => "none",
+    }
 }
 
 #[cfg(target_arch = "aarch64")]
@@ -84,7 +99,11 @@ fn call(function: u64, arg1: u64, arg2: u64, arg3: u64) -> Result<i64, PsciError
         _ => return Err(PsciError::NoConduit),
     }
     let signed = result as i64;
-    if signed < 0 { Err(decode_error(signed)) } else { Ok(signed) }
+    if signed < 0 {
+        Err(decode_error(signed))
+    } else {
+        Ok(signed)
+    }
 }
 
 #[cfg(not(target_arch = "aarch64"))]

@@ -41,10 +41,10 @@ pub fn map_gicv3_mmio<M: DeviceMmioMapper>(
     ranges: GicV3PhysicalRanges,
     mapper: &M,
 ) -> Result<GicV3MmioBases, GicDiscoveryError> {
-    let distributor_size = usize::try_from(ranges.distributor.size)
-        .map_err(|_| GicDiscoveryError::MappingFailed)?;
-    let redistributor_size = usize::try_from(ranges.redistributor.size)
-        .map_err(|_| GicDiscoveryError::MappingFailed)?;
+    let distributor_size =
+        usize::try_from(ranges.distributor.size).map_err(|_| GicDiscoveryError::MappingFailed)?;
+    let redistributor_size =
+        usize::try_from(ranges.redistributor.size).map_err(|_| GicDiscoveryError::MappingFailed)?;
     let distributor = mapper
         .map_device(ranges.distributor.address, distributor_size)
         .ok_or(GicDiscoveryError::MappingFailed)?;
@@ -72,7 +72,9 @@ pub fn discover_gicv3_ranges(
         .compatible_register_ranges("arm,gic-v3")
         .map_err(GicDiscoveryError::Dtb)?;
     let distributor = ranges.next().ok_or(GicDiscoveryError::MissingDistributor)?;
-    let redistributor = ranges.next().ok_or(GicDiscoveryError::MissingRedistributor)?;
+    let redistributor = ranges
+        .next()
+        .ok_or(GicDiscoveryError::MissingRedistributor)?;
     if ranges.next().is_some() {
         return Err(GicDiscoveryError::UnsupportedAdditionalRegion);
     }
@@ -85,12 +87,16 @@ pub fn discover_gicv3_ranges(
     {
         return Err(GicDiscoveryError::InvalidRegisterWindow);
     }
-    Ok(GicV3PhysicalRanges { distributor, redistributor })
+    Ok(GicV3PhysicalRanges {
+        distributor,
+        redistributor,
+    })
 }
 
 /// Initialize PSCI using the conduit declared by a validated firmware device tree.
 pub fn initialize_psci(tree: &DeviceTree<'_>) -> bool {
-    let method = tree.compatible_property("arm,psci-1.0", "method")
+    let method = tree
+        .compatible_property("arm,psci-1.0", "method")
         .or_else(|| tree.compatible_property("arm,psci-0.2", "method"))
         .or_else(|| tree.compatible_property("arm,psci", "method"));
     method.is_some_and(psci::init_from_method)

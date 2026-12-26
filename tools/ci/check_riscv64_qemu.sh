@@ -30,6 +30,7 @@ if [[ "$status" -ne 124 ]]; then
 fi
 for marker in \
   "FLX RISCV64 QEMU SMOKE: S-MODE ENTRY PASS" \
+  "FLX RISCV64 DTB MEMORY: PASS" \
   "FLX RISCV64 SBI TIME: PASS" \
   "FLX RISCV64 QEMU SMOKE: PASS"; do
   if [[ "$(grep -cF "$marker" "$LOG")" -ne 1 ]]; then
@@ -39,6 +40,7 @@ for marker in \
 done
 if grep -qF "FLX RISCV64 QEMU SMOKE: FAIL" "$LOG" \
   || grep -qF "FLX RISCV64 QEMU SMOKE: PANIC" "$LOG" \
+  || grep -qF "FLX RISCV64 DTB MEMORY: FAIL" "$LOG" \
   || grep -qF "FLX RISCV64 SBI TIME: FAIL" "$LOG"; then
   echo "::error::RISC-V runtime smoke reported failure"
   exit 1

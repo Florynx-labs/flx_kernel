@@ -62,16 +62,31 @@ if [[ "$(grep -cF 'FLX AARCH64 EXCEPTION: PASS' "$LOG")" -ne 1 ]]; then
   echo "::error::AArch64 controlled exception test did not pass exactly once"
   exit 1
 fi
+if [[ "$(grep -cF 'FLX AARCH64 ASID: PASS' "$LOG")" -ne 1 ]]; then
+  echo "::error::AArch64 hardware ASID allocation/release did not pass exactly once"
+  exit 1
+fi
 if [[ "$(grep -cF 'FLX AARCH64 TIMER: PASS' "$LOG")" -ne 1 ]]; then
   echo "::error::AArch64 periodic timer test did not pass exactly once"
+  exit 1
+fi
+if ! grep -qF 'FLX AARCH64 DTB GIC: PASS' "$LOG" \
+  && ! grep -qF 'FLX AARCH64 DTB: NOT PROVIDED; QEMU virt GIC profile' "$LOG"; then
+  echo "::error::AArch64 GIC source was neither discovered from firmware DTB nor explicitly selected as QEMU virt"
   exit 1
 fi
 if grep -qF 'FLX AARCH64 TIMER: FAIL' "$LOG" || grep -qF 'FLX AARCH64 TIMER: INIT FAIL' "$LOG"; then
   echo "::error::AArch64 timer test failed"
   exit 1
 fi
-if grep -qF 'FLX AARCH64 EXCEPTION: FAIL' "$LOG"; then
-  echo "::error::AArch64 controlled exception test failed"
+if grep -qF 'FLX AARCH64 EXCEPTION: FAIL' "$LOG" || grep -qF 'FLX AARCH64 ASID: FAIL' "$LOG"; then
+  echo "::error::AArch64 exception or ASID test failed"
+  exit 1
+fi
+if grep -qF 'FLX AARCH64 DTB: INVALID' "$LOG" \
+  || grep -qF 'FLX AARCH64 DTB GIC: DISCOVERY FAIL' "$LOG" \
+  || grep -qF 'FLX AARCH64 DTB GIC: ADDRESS OVERFLOW' "$LOG"; then
+  echo "::error::Firmware DTB was present but invalid or did not provide a usable GIC range"
   exit 1
 fi
 if grep -qF 'FLX AARCH64 UEFI BOOT: PANIC' "$LOG"; then

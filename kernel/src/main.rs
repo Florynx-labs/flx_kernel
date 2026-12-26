@@ -57,7 +57,10 @@ fn kernel_main(boot_info: &'static mut BootInfo) -> ! {
         Ok(()) => {}
         Err(error) => {
             drivers::serial::SERIAL1.lock().init();
-            crate::serial_println!("[ERROR] Required x86_64 FPU/SSE state unavailable: {:?}", error);
+            crate::serial_println!(
+                "[ERROR] Required x86_64 FPU/SSE state unavailable: {:?}",
+                error
+            );
             arch::halt_forever();
         }
     }
@@ -72,13 +75,29 @@ fn kernel_main(boot_info: &'static mut BootInfo) -> ! {
     // 2. Identify CPU — pure register read, no memory borrow.
     let cpu_vendor = arch::x86_64::cpu::get_cpu_vendor();
 
-    // 3. Parse Boot Information & Memory Map before taking mutable framebuffer reference.
-    //    We extract what we need from boot_info while it is still immutably accessible.
-    let mem = {
-        let summary = boot::KernelBootInfo::parse(boot_info);
-        summary.memory_summary
-    };
+    // 3. Normalize firmware data through the architecture-neutral handoff before borrowing
+    //    the framebuffer mutably. The memory map adapter is zero-copy and needs no heap.
     let phys_offset = boot_info.physical_memory_offset.into_option();
+    let rsdp_addr = boot_info.rsdp_addr.into_option();
+    let memory_map = boot::info::UefiMemoryMap::new(&boot_info.memory_regions[..]);
+    let handoff = match boot::handoff::BootHandoff::new(
+        boot::handoff::BootSource::Uefi,
+        &memory_map,
+        phys_offset,
+        boot::handoff::FirmwareTables {
+            acpi_rsdp: rsdp_addr,
+            device_tree: None,
+            device_tree_len: None,
+        },
+        None,
+    ) {
+        Ok(handoff) => handoff,
+        Err(error) => {
+            crate::serial_println!("[ERROR] Invalid firmware boot handoff: {:?}", error);
+            arch::halt_forever();
+        }
+    };
+    let mem = boot::KernelBootInfo::summarize_handoff(handoff.memory_map);
 
     // 4. Initialize Framebuffer console (requires mutable borrow of boot_info.framebuffer).
     if let Some(framebuffer_raw) = boot_info.framebuffer.as_mut() {
@@ -162,7 +181,7 @@ fn kernel_main(boot_info: &'static mut BootInfo) -> ! {
             let mapper = unsafe { boot::info::LinearPhysicalMemoryMapper::new(offset) };
             // SAFETY: the mapper covers the bootloader's physical map, and Usable regions
             // are the only ranges eligible for allocator metadata and frame allocation.
-            match unsafe { mm::frame::init(&boot_info.memory_regions, &mapper) } {
+            match unsafe { mm::frame::init(&handoff, &mapper) } {
                 Ok(stats) => {
                     kok!(
                         "Frame allocator ({} frames tracked, {} MB free)",
@@ -209,7 +228,10 @@ fn kernel_main(boot_info: &'static mut BootInfo) -> ! {
 
     #[cfg(target_arch = "x86_64")]
     {
-        acpi_topology = match (boot_info.rsdp_addr.into_option(), phys_offset) {
+        acpi_topology = match (
+            handoff.firmware_tables.acpi_rsdp,
+            handoff.physical_memory_offset,
+        ) {
             (Some(rsdp), Some(offset)) => {
                 // SAFETY: The UEFI bootloader provides the ACPI RSDP and this kernel requested
                 // its physical-memory mapping. The parser bounds every firmware table read.
@@ -217,7 +239,9 @@ fn kernel_main(boot_info: &'static mut BootInfo) -> ! {
                     Ok(topology) => {
                         kok!(
                             "ACPI MADT ({} CPU(s), {} I/O APIC(s), {} IRQ override(s))",
-                            topology.cpu_count, topology.io_apic_count, topology.irq_override_count
+                            topology.cpu_count,
+                            topology.io_apic_count,
+                            topology.irq_override_count
                         );
                         Some(topology)
                     }
@@ -232,7 +256,9 @@ fn kernel_main(boot_info: &'static mut BootInfo) -> ! {
                 None
             }
         };
-        io_apic_inventory = if let (Some(topology), Some(offset)) = (acpi_topology.as_ref(), phys_offset) {
+        io_apic_inventory = if let (Some(topology), Some(offset)) =
+            (acpi_topology.as_ref(), phys_offset)
+        {
             // SAFETY: ACPI supplied the IO-APIC MMIO addresses and the bootloader maps physical
             // memory; the probe maps each register page uncached and performs read-only access.
             match unsafe { drivers::io_apic::probe(topology, offset) } {
@@ -252,7 +278,9 @@ fn kernel_main(boot_info: &'static mut BootInfo) -> ! {
                     None
                 }
             }
-        } else { None };
+        } else {
+            None
+        };
 
         // Scan PCI before enabling interrupts. Enumeration itself is read-only; a bound driver
         // may later enable only the resources it has validated for its specific device.
@@ -260,11 +288,28 @@ fn kernel_main(boot_info: &'static mut BootInfo) -> ! {
         if pci_devices == 0 {
             kwarn!("PCI scan found no functions across {} bus(es)", pci_buses);
         } else if pci_overflow {
-            kwarn!("PCI inventory capped at {} devices across {} buses", pci_devices, pci_buses);
+            kwarn!(
+                "PCI inventory capped at {} devices across {} buses",
+                pci_devices,
+                pci_buses
+            );
         } else {
-            kok!("PCI inventory ({} functions across {} bus(es))", pci_devices, pci_buses);
+            kok!(
+                "PCI inventory ({} functions across {} bus(es))",
+                pci_devices,
+                pci_buses
+            );
         }
         let mut decoded_bars = 0usize;
+        let mut pci_capabilities = 0usize;
+        let mut malformed_capability_lists = 0usize;
+        let mut modern_virtio_devices = 0usize;
+        let mut modern_virtio_regions = 0usize;
+        let mut modern_virtio_pci_config_accesses = 0usize;
+        let mut modern_virtio_common_mappings = 0usize;
+        let mut modern_virtio_feature_handshakes = 0usize;
+        let mut modern_virtio_queues_configured = 0usize;
+        let mut malformed_virtio_capabilities = 0usize;
         let mut display_controllers = 0usize;
         let mut first_display_controller = None;
         for device_index in 0..drivers::pci::device_count() {
@@ -275,12 +320,147 @@ fn kernel_main(boot_info: &'static mut BootInfo) -> ! {
                         first_display_controller = Some(device);
                     }
                 }
+                pci_capabilities = pci_capabilities.saturating_add(device.capabilities.len());
+                if device.capability_error.is_some() {
+                    malformed_capability_lists = malformed_capability_lists.saturating_add(1);
+                }
+                match drivers::virtio_pci::VirtioPciRegions::discover(&device) {
+                    Ok(Some(regions)) => {
+                        modern_virtio_devices = modern_virtio_devices.saturating_add(1);
+                        modern_virtio_regions = modern_virtio_regions.saturating_add(
+                            [regions.common, regions.notify, regions.isr, regions.device]
+                                .iter()
+                                .filter(|region| region.is_some())
+                                .count(),
+                        );
+                        if regions.pci_config.is_some() {
+                            modern_virtio_pci_config_accesses =
+                                modern_virtio_pci_config_accesses.saturating_add(1);
+                        }
+                        if device.vendor_id == 0x1af4 && device.device_id == 0x1050 {
+                            if let (Some(offset), Some(common), Some(notify)) =
+                                (phys_offset, regions.common, regions.notify)
+                            {
+                                // SAFETY: this QEMU GPU function is exclusively owned by the
+                                // kernel; its validated DMA buffers stay owned until shutdown.
+                                match unsafe {
+                                    drivers::virtio_modern::probe_gpu_display_info(
+                                        &device, &common, &notify, offset,
+                                    )
+                                } {
+                                    Ok(info) => {
+                                        modern_virtio_common_mappings += 1;
+                                        modern_virtio_feature_handshakes += 1;
+                                        modern_virtio_queues_configured += 1;
+                                        match (info.mode, info.scanout_active) {
+                                            (Some((width, height)), true) => {
+                                                match drivers::virtio_modern::fill_rect(
+                                                    16, 16, 96, 64, 0xffd4_af37,
+                                                ) {
+                                                    Ok(()) => kok!(
+                                                        "VirtIO-GPU active ({} queue entries): {}x{} scanout; rectangle API drew 96x64; VERSION_1 {:#018x}",
+                                                        info.queue_size, width, height, info.accepted_features
+                                                    ),
+                                                    Err(error) => {
+                                                        kwarn!("VirtIO-GPU rectangle draw failed: {:?}", error);
+                                                        if let Err(shutdown_error) = drivers::virtio_modern::shutdown_gpu() {
+                                                            kwarn!("VirtIO-GPU shutdown failed: {:?}", shutdown_error);
+                                                        }
+                                                    }
+                                                }
+                                                let active_dimensions = match drivers::virtio_modern::set_scanout_region(800, 600) {
+                                                    Ok(()) => {
+                                                        kok!("VirtIO-GPU scanout region accepted: 800x600");
+                                                        match drivers::virtio_modern::fill_rect(
+                                                            700, 500, 50, 50, 0xff20_d0a0,
+                                                        ) {
+                                                            Ok(()) => kok!("VirtIO-GPU resized framebuffer draw passed at 700,500 (50x50)"),
+                                                            Err(error) => kwarn!("VirtIO-GPU resized framebuffer draw failed: {:?}", error),
+                                                        }
+                                                        (800, 600)
+                                                    }
+                                                    Err(error) => {
+                                                        kwarn!("VirtIO-GPU mode switch to 800x600 rejected: {:?}", error);
+                                                        (width, height)
+                                                    }
+                                                };
+                                                match drivers::virtio_modern::active_scanouts() {
+                                                    Ok(scanouts) => {
+                                                        if let Some(display) = scanouts.scanouts.iter().flatten().find(|scanout| scanout.scanout == 0) {
+                                                            kok!("VirtIO-GPU display query ({} active scanout(s); display 0: {}x{}, source region: {}x{})", scanouts.count, display.width, display.height, active_dimensions.0, active_dimensions.1);
+                                                        } else {
+                                                            kwarn!("VirtIO-GPU display 0 is not reported among {} active scanout(s)", scanouts.count);
+                                                        }
+                                                    }
+                                                    Err(error) => kwarn!("VirtIO-GPU mode query failed: {:?}", error),
+                                                }
+                                            }
+                                            (Some((width, height)), false) => kok!(
+                                                "VirtIO-GPU display {}x{} discovered; scanout skipped; VERSION_1 {:#018x}; reset passed",
+                                                width, height, info.accepted_features
+                                            ),
+                                            (None, _) => kok!(
+                                                "VirtIO-GPU reports no active scanout; VERSION_1 {:#018x}; transport reset passed",
+                                                info.accepted_features
+                                            ),
+                                        }
+                                    }
+                                    Err(error) => kwarn!(
+                                        "VirtIO-GPU control probe failed for {:04x}:{:04x}: {:?}",
+                                        device.vendor_id,
+                                        device.device_id,
+                                        error
+                                    ),
+                                }
+                            }
+                        }
+                    }
+                    Ok(None) => {}
+                    Err(error) => {
+                        malformed_virtio_capabilities =
+                            malformed_virtio_capabilities.saturating_add(1);
+                        kwarn!(
+                            "VirtIO modern PCI capability rejected for {:04x}:{:04x}: {:?}",
+                            device.vendor_id,
+                            device.device_id,
+                            error
+                        );
+                    }
+                }
                 for bar_index in 0..6 {
                     if device.bar(bar_index).is_some() {
                         decoded_bars += 1;
                     }
                 }
             }
+        }
+        if malformed_capability_lists == 0 {
+            kok!(
+                "PCI capabilities ({} conventional entries; malformed lists: 0)",
+                pci_capabilities
+            );
+        } else {
+            kwarn!(
+                "PCI capability scan rejected {} malformed list(s); retained {} valid entries",
+                malformed_capability_lists,
+                pci_capabilities
+            );
+        }
+        if malformed_virtio_capabilities == 0 {
+            kok!(
+                "VirtIO modern PCI regions ({} device(s), {} MMIO region(s), {} PCI-config access path(s), {} common mappings, {} feature handshakes, {} control queues initialized)",
+                modern_virtio_devices,
+                modern_virtio_regions,
+                modern_virtio_pci_config_accesses,
+                modern_virtio_common_mappings,
+                modern_virtio_feature_handshakes,
+                modern_virtio_queues_configured
+            );
+        } else {
+            kwarn!(
+                "VirtIO modern PCI discovery rejected {} malformed device(s)",
+                malformed_virtio_capabilities
+            );
         }
         if decoded_bars == 0 {
             kwarn!("PCI inventory contains no implemented BARs");
@@ -316,7 +496,10 @@ fn kernel_main(boot_info: &'static mut BootInfo) -> ! {
                     }
                     if all_instances_passed {
                         kok!("VirtIO RNG (legacy PCI, 64-byte probe + 16-byte read)");
-                        kok!("VirtIO RNG instances ({} isolated DMA queues)", instance_count);
+                        kok!(
+                            "VirtIO RNG instances ({} isolated DMA queues)",
+                            instance_count
+                        );
                     }
                 }
                 Err(error) => kwarn!("VirtIO RNG unavailable: {:?}", error),
@@ -327,9 +510,9 @@ fn kernel_main(boot_info: &'static mut BootInfo) -> ! {
         if let Some(offset) = phys_offset {
             match drivers::virtio_net::init_all(offset) {
                 Ok(instance_count) => {
-                    if let Some(mac) = drivers::virtio_net::mac_address_for(
-                        drivers::virtio_net::VirtioNetId(0),
-                    ) {
+                    if let Some(mac) =
+                        drivers::virtio_net::mac_address_for(drivers::virtio_net::VirtioNetId(0))
+                    {
                         network_protocol_smoke(mac);
                         if instance_count > 1 {
                             network_secondary_instance_smoke();
@@ -373,16 +556,20 @@ fn kernel_main(boot_info: &'static mut BootInfo) -> ! {
                                 mbr.fill(0);
                             }
                             let matches_fixture = first[446 + 4] == 0x06
-                                && first[446 + 8..446 + 12]
-                                    == 2048u32.to_le_bytes()
-                                && first[446 + 12..446 + 16]
-                                    == 8192u32.to_le_bytes()
+                                && first[446 + 8..446 + 12] == 2048u32.to_le_bytes()
+                                && first[446 + 12..446 + 16] == 8192u32.to_le_bytes()
                                 && first[510..512] == [0x55, 0xaa]
                                 && first[512..].iter().all(|byte| *byte == 0)
                                 && second.iter().all(|byte| *byte == 0);
                             if matches_fixture && all_instances_verified {
-                                kok!("VirtIO block (read-only MBR window verified / {} sectors)", sectors);
-                                kok!("VirtIO block instances ({} isolated DMA queues)", instance_count);
+                                kok!(
+                                    "VirtIO block (read-only MBR window verified / {} sectors)",
+                                    sectors
+                                );
+                                kok!(
+                                    "VirtIO block instances ({} isolated DMA queues)",
+                                    instance_count
+                                );
                                 match fs::fat16::Fat16::mount(sectors) {
                                     Ok(volume) => {
                                         let mut contents = [0u8; 700];
@@ -400,8 +587,12 @@ fn kernel_main(boot_info: &'static mut BootInfo) -> ! {
                                             {
                                                 kok!("FAT16 read-only (HELLO.TXT, {} bytes across two clusters)", length);
                                             }
-                                            Ok(_) => kwarn!("FAT16 file contents did not match the test image"),
-                                            Err(error) => kwarn!("FAT16 root file read failed: {:?}", error),
+                                            Ok(_) => kwarn!(
+                                                "FAT16 file contents did not match the test image"
+                                            ),
+                                            Err(error) => {
+                                                kwarn!("FAT16 root file read failed: {:?}", error)
+                                            }
                                         }
                                         contents.fill(0);
                                     }
@@ -416,7 +607,9 @@ fn kernel_main(boot_info: &'static mut BootInfo) -> ! {
                     first.fill(0);
                     second.fill(0);
                 }
-                Ok((_, sectors)) => kwarn!("VirtIO block test disk is too small ({} sectors)", sectors),
+                Ok((_, sectors)) => {
+                    kwarn!("VirtIO block test disk is too small ({} sectors)", sectors)
+                }
                 Err(error) => kwarn!("VirtIO block unavailable: {:?}", error),
             }
         } else {
@@ -497,11 +690,9 @@ fn kernel_main(boot_info: &'static mut BootInfo) -> ! {
         if tsc_frequency_hz.is_none() {
             let elapsed_pit_ticks = drivers::pit::ticks().saturating_sub(pit_calibration_start);
             if elapsed_pit_ticks != 0 {
-                let elapsed_tsc = arch::x86_64::cpu::read_tsc()
-                    .wrapping_sub(tsc_calibration_start);
-                let calibrated_hz = elapsed_tsc
-                    .saturating_mul(drivers::pit::TICK_HZ as u64)
-                    / elapsed_pit_ticks;
+                let elapsed_tsc = arch::x86_64::cpu::read_tsc().wrapping_sub(tsc_calibration_start);
+                let calibrated_hz =
+                    elapsed_tsc.saturating_mul(drivers::pit::TICK_HZ as u64) / elapsed_pit_ticks;
                 if calibrated_hz != 0 {
                     tsc_frequency_hz = Some(calibrated_hz);
                     tsc_frequency_source = "PIT calibration";
@@ -568,7 +759,9 @@ fn kernel_main(boot_info: &'static mut BootInfo) -> ! {
                                 }
                             }
                         }
-                        Err(error) => kwarn!("IO-APIC PIT route setup failed: {:?}; PIC retained", error),
+                        Err(error) => {
+                            kwarn!("IO-APIC PIT route setup failed: {:?}; PIC retained", error)
+                        }
                     }
                 }
                 Err(error) => kwarn!("IO-APIC route skipped: {:?}; PIC retained", error),
@@ -594,14 +787,21 @@ fn kernel_main(boot_info: &'static mut BootInfo) -> ! {
                     Ok(gsi) => {
                         drivers::pic::mask(1);
                         if drivers::io_apic::unmask_gsi(inventory, gsi).is_ok() {
-                            kok!("PS/2 keyboard IRQ routed via IO-APIC (GSI {}, vector {:#x})", gsi, drivers::io_apic::PS2_KEYBOARD_VECTOR);
+                            kok!(
+                                "PS/2 keyboard IRQ routed via IO-APIC (GSI {}, vector {:#x})",
+                                gsi,
+                                drivers::io_apic::PS2_KEYBOARD_VECTOR
+                            );
                         } else {
                             let _ = drivers::io_apic::mask_gsi(inventory, gsi);
                             drivers::pic::unmask(1);
                             kwarn!("Keyboard IO-APIC route could not be enabled; PIC restored");
                         }
                     }
-                    Err(error) => kwarn!("Keyboard IO-APIC route setup failed: {:?}; PIC retained", error),
+                    Err(error) => kwarn!(
+                        "Keyboard IO-APIC route setup failed: {:?}; PIC retained",
+                        error
+                    ),
                 }
 
                 if mouse_ready {
@@ -616,14 +816,21 @@ fn kernel_main(boot_info: &'static mut BootInfo) -> ! {
                         Ok(gsi) => {
                             drivers::pic::mask(12);
                             if drivers::io_apic::unmask_gsi(inventory, gsi).is_ok() {
-                                kok!("PS/2 mouse IRQ routed via IO-APIC (GSI {}, vector {:#x})", gsi, drivers::io_apic::PS2_MOUSE_VECTOR);
+                                kok!(
+                                    "PS/2 mouse IRQ routed via IO-APIC (GSI {}, vector {:#x})",
+                                    gsi,
+                                    drivers::io_apic::PS2_MOUSE_VECTOR
+                                );
                             } else {
                                 let _ = drivers::io_apic::mask_gsi(inventory, gsi);
                                 drivers::pic::unmask(12);
                                 kwarn!("Mouse IO-APIC route could not be enabled; PIC restored");
                             }
                         }
-                        Err(error) => kwarn!("Mouse IO-APIC route setup failed: {:?}; PIC retained", error),
+                        Err(error) => kwarn!(
+                            "Mouse IO-APIC route setup failed: {:?}; PIC retained",
+                            error
+                        ),
                     }
                 }
             }
@@ -686,60 +893,64 @@ fn kernel_main(boot_info: &'static mut BootInfo) -> ! {
     //     Keyboard polling remains part of the current x86_64 bring-up path.
     #[cfg(not(feature = "userspace-smoke"))]
     {
-    let boot_to_idle_tsc = arch::x86_64::cpu::read_tsc().wrapping_sub(boot_start_tsc);
-    let boot_to_idle_us = tsc_frequency_hz
-        .and_then(|frequency| arch::x86_64::cpu::tsc_ticks_to_micros(boot_to_idle_tsc, frequency));
-    if let Some(stats) = mm::frame::stats() {
-        let free_mib = (stats.free_frames as u64 * mm::frame::FRAME_SIZE) / (1024 * 1024);
-        if let Some(boot_to_idle_us) = boot_to_idle_us {
-            crate::serial_println!(
+        let boot_to_idle_tsc = arch::x86_64::cpu::read_tsc().wrapping_sub(boot_start_tsc);
+        let boot_to_idle_us = tsc_frequency_hz.and_then(|frequency| {
+            arch::x86_64::cpu::tsc_ticks_to_micros(boot_to_idle_tsc, frequency)
+        });
+        if let Some(stats) = mm::frame::stats() {
+            let free_mib = (stats.free_frames as u64 * mm::frame::FRAME_SIZE) / (1024 * 1024);
+            if let Some(boot_to_idle_us) = boot_to_idle_us {
+                crate::serial_println!(
                 "[PERF] boot-to-idle: {} us ({} TSC ticks @ {} Hz, {}); free memory {} MiB ({} / {} frames)",
                 boot_to_idle_us, boot_to_idle_tsc, tsc_frequency_hz.unwrap_or(0),
                 tsc_frequency_source, free_mib, stats.free_frames, stats.total_frames
             );
-        } else {
-            crate::serial_println!(
+            } else {
+                crate::serial_println!(
                 "[PERF] boot-to-idle: {} TSC ticks (frequency unavailable); free memory {} MiB ({} / {} frames)",
                 boot_to_idle_tsc, free_mib, stats.free_frames, stats.total_frames
             );
+            }
+        } else {
+            crate::serial_println!(
+                "[PERF] boot-to-idle: {} TSC ticks; frame stats unavailable",
+                boot_to_idle_tsc
+            );
         }
-    } else {
-        crate::serial_println!("[PERF] boot-to-idle: {} TSC ticks; frame stats unavailable", boot_to_idle_tsc);
-    }
-    let mut preemption_round_trip_reported = false;
-    loop {
-        while let Some(c) = drivers::keyboard::read_char() {
-            crate::serial_print!("{}", c as char);
-            crate::fb_print!("{}", c as char);
-        }
-        if arch::x86_64::context::reap_exited_test_worker() {
-            kok!("Exited task reaped after context switch");
-            match arch::x86_64::context::spawn_replacement_worker() {
-                Ok(_) => kok!("Reaped context slot reused for a new task"),
-                Err(error) => {
-                    kerror!("Could not reuse reaped context slot: {:?}", error);
-                    arch::halt_forever();
+        let mut preemption_round_trip_reported = false;
+        loop {
+            while let Some(c) = drivers::keyboard::read_char() {
+                crate::serial_print!("{}", c as char);
+                crate::fb_print!("{}", c as char);
+            }
+            if arch::x86_64::context::reap_exited_test_worker() {
+                kok!("Exited task reaped after context switch");
+                match arch::x86_64::context::spawn_replacement_worker() {
+                    Ok(_) => kok!("Reaped context slot reused for a new task"),
+                    Err(error) => {
+                        kerror!("Could not reuse reaped context slot: {:?}", error);
+                        arch::halt_forever();
+                    }
                 }
             }
-        }
-        if !preemption_round_trip_reported && arch::x86_64::context::workers_fpu_validated() {
-            let (samples, min_cycles, average_cycles, max_cycles) =
-                arch::x86_64::context::switch_cycle_metrics();
-            if samples >= 30 {
-                if !arch::x86_64::context::boot_mxcsr_is_valid() {
-                    kerror!("Boot task MXCSR was not preserved across timer preemption");
-                    arch::halt_forever();
-                }
-                preemption_round_trip_reported = true;
-                crate::serial_println!(
+            if !preemption_round_trip_reported && arch::x86_64::context::workers_fpu_validated() {
+                let (samples, min_cycles, average_cycles, max_cycles) =
+                    arch::x86_64::context::switch_cycle_metrics();
+                if samples >= 30 {
+                    if !arch::x86_64::context::boot_mxcsr_is_valid() {
+                        kerror!("Boot task MXCSR was not preserved across timer preemption");
+                        arch::halt_forever();
+                    }
+                    preemption_round_trip_reported = true;
+                    crate::serial_println!(
                     "[PERF] PIT task-switch dispatch: min/avg/max {}/{}/{} TSC ticks over {} switches",
                     min_cycles, average_cycles, max_cycles, samples
                 );
-                kok!("Timer preemption round trip and FPU state passed");
+                    kok!("Timer preemption round trip and FPU state passed");
+                }
             }
+            arch::wait_for_interrupt();
         }
-        arch::wait_for_interrupt();
-    }
     }
 }
 
@@ -782,9 +993,11 @@ fn network_protocol_smoke(mac: [u8; 6]) {
                     }
                 }
             }
-            Ok(net::interface::PollOutcome::ArpReplied
-            | net::interface::PollOutcome::UdpQueued
-            | net::interface::PollOutcome::UdpDropped) => {}
+            Ok(
+                net::interface::PollOutcome::ArpReplied
+                | net::interface::PollOutcome::UdpQueued
+                | net::interface::PollOutcome::UdpDropped,
+            ) => {}
             Err(error) => {
                 kwarn!("Network interface poll failed during ARP: {:?}", error);
                 break;
@@ -798,7 +1011,10 @@ fn network_protocol_smoke(mac: [u8; 6]) {
                 stats.tx_frames,
                 stats.rx_frames
             ),
-            Err(error) => kwarn!("ARP resolution failed; network stats unavailable: {:?}", error),
+            Err(error) => kwarn!(
+                "ARP resolution failed; network stats unavailable: {:?}",
+                error
+            ),
         }
         return;
     }
@@ -808,7 +1024,12 @@ fn network_protocol_smoke(mac: [u8; 6]) {
     };
     kok!(
         "ARP (peer resolved: {:02x}:{:02x}:{:02x}:{:02x}:{:02x}:{:02x})",
-        peer_mac[0], peer_mac[1], peer_mac[2], peer_mac[3], peer_mac[4], peer_mac[5]
+        peer_mac[0],
+        peer_mac[1],
+        peer_mac[2],
+        peer_mac[3],
+        peer_mac[4],
+        peer_mac[5]
     );
     let Some(tx_completed_before_probe) = drivers::virtio_net::completed_transmit_frames() else {
         kwarn!("VirtIO TX completion counter unavailable");
@@ -851,8 +1072,9 @@ fn network_protocol_smoke(mac: [u8; 6]) {
                     break;
                 }
             }
-            Ok(net::interface::PollOutcome::ArpReplied
-            | net::interface::PollOutcome::UdpDropped) => {}
+            Ok(
+                net::interface::PollOutcome::ArpReplied | net::interface::PollOutcome::UdpDropped,
+            ) => {}
             Err(error) => {
                 kwarn!("Network interface poll failed during UDP: {:?}", error);
                 break;
@@ -860,8 +1082,8 @@ fn network_protocol_smoke(mac: [u8; 6]) {
         }
     }
     if rx_verified {
-        let tx_completed = drivers::virtio_net::completed_transmit_frames()
-            .unwrap_or(tx_completed_before_probe);
+        let tx_completed =
+            drivers::virtio_net::completed_transmit_frames().unwrap_or(tx_completed_before_probe);
         if tx_completed >= tx_completed_before_probe.saturating_add(3) {
             kok!(
                 "VirtIO net (legacy PCI, TX 2 frames completed, MAC {:02x}:{:02x}:{:02x}:{:02x}:{:02x}:{:02x})",
@@ -933,7 +1155,11 @@ fn network_secondary_instance_smoke() {
     for _ in 0..POLL_LIMIT {
         match interface::poll_for(IFACE) {
             Ok(PollOutcome::Idle | PollOutcome::Ignored) => {
-                if interface::neighbor_mac_for(IFACE, PEER_IP).ok().flatten().is_some() {
+                if interface::neighbor_mac_for(IFACE, PEER_IP)
+                    .ok()
+                    .flatten()
+                    .is_some()
+                {
                     resolved = true;
                     break;
                 }
