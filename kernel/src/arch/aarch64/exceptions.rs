@@ -22,7 +22,7 @@ core::arch::global_asm!(
     .global __flx_aarch64_el1_vectors
 __flx_aarch64_el1_vectors:
     .macro vector_entry handler
-        b \\handler
+        b \ handler
         .space 124
     .endm
 
