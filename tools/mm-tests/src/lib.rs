@@ -1,7 +1,7 @@
-extern crate alloc;
-
 //! Host-side test harness for pure memory-management algorithms.
 //! Kernel source modules are included directly so tests exercise production code.
+
+extern crate alloc;
 
 // The AArch64 trap-frame ABI is pure data/decoding and is exercised on the host.
 #[path = "../../../kernel/src/arch/aarch64/trap.rs"]
