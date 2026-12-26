@@ -293,7 +293,7 @@ impl PciDevice {
     }
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 struct DeviceInventory {
     devices: Vec<PciDevice>,
     count: usize,
