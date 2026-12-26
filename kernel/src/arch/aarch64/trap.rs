@@ -36,6 +36,12 @@ pub struct TrapFrame {
 pub const TRAP_FRAME_SIZE: usize = core::mem::size_of::<TrapFrame>();
 const _: () = assert!(TRAP_FRAME_SIZE == 288);
 const _: () = assert!(TRAP_FRAME_SIZE % 16 == 0);
+const _: () = assert!(core::mem::offset_of!(TrapFrame, x) == 0);
+const _: () = assert!(core::mem::offset_of!(TrapFrame, sp_el0) == 248);
+const _: () = assert!(core::mem::offset_of!(TrapFrame, elr) == 256);
+const _: () = assert!(core::mem::offset_of!(TrapFrame, spsr) == 264);
+const _: () = assert!(core::mem::offset_of!(TrapFrame, esr) == 272);
+const _: () = assert!(core::mem::offset_of!(TrapFrame, far) == 280);
 
 /// SPSR mode values used by the AArch64 exception ABI.
 pub mod spsr {
@@ -172,6 +178,11 @@ mod tests {
     fn frame_layout_matches_aarch64_assembly_abi() {
         assert_eq!(TRAP_FRAME_SIZE, 288);
         assert_eq!(TRAP_FRAME_SIZE % 16, 0);
+        assert_eq!(core::mem::offset_of!(TrapFrame, sp_el0), 248);
+        assert_eq!(core::mem::offset_of!(TrapFrame, elr), 256);
+        assert_eq!(core::mem::offset_of!(TrapFrame, spsr), 264);
+        assert_eq!(core::mem::offset_of!(TrapFrame, esr), 272);
+        assert_eq!(core::mem::offset_of!(TrapFrame, far), 280);
         assert_eq!(core::mem::align_of::<TrapFrame>(), 8);
     }
 
