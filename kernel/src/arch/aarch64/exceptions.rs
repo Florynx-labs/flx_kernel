@@ -66,7 +66,15 @@ __flx_aarch64_el1_vectors:
     stp x24, x25, [sp, #192]
     stp x26, x27, [sp, #208]
     stp x28, x29, [sp, #224]
+    // SP_EL0 is also the active stack when the vector came from EL1t (SP0).
+    // In that case it was decremented by the frame allocation; recover its pre-entry value.
+    mrs x9, SPSR_EL1
+    and x9, x9, #0xf
+    cmp x9, #4
     mrs x9, SP_EL0
+    b.ne 1f
+    add x9, x9, #288
+1:
     stp x30, x9, [sp, #240]
     mrs x10, ELR_EL1
     mrs x11, SPSR_EL1
@@ -80,9 +88,16 @@ __flx_aarch64_el1_vectors:
     ldp x10, x11, [sp, #256]
     msr ELR_EL1, x10
     msr SPSR_EL1, x11
-    ldp x30, x9, [sp, #240]
-    msr SP_EL0, x9
-    ldp x0,  x1,  [sp, #0]
+    // SP0 uses SP_EL0 as the active stack: defer its restoration to add sp, #288.
+    // For EL0t/EL1h, SP_EL1 is active and SP_EL0 can be restored independently.
+    and x11, x11, #0xf
+    cmp x11, #4
+    b.eq 1f
+    ldr x0, [sp, #248]
+    msr SP_EL0, x0
+1:
+    ldr x30, [sp, #240]
+    ldr x1, [sp, #8]
     ldp x2,  x3,  [sp, #16]
     ldp x4,  x5,  [sp, #32]
     ldp x6,  x7,  [sp, #48]
@@ -97,6 +112,7 @@ __flx_aarch64_el1_vectors:
     ldp x24, x25, [sp, #192]
     ldp x26, x27, [sp, #208]
     ldp x28, x29, [sp, #224]
+    ldr x0, [sp, #0]
     .endm
 
     .global __flx_aarch64_sync_entry
