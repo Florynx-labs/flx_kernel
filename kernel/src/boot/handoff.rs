@@ -43,6 +43,27 @@ pub trait BootMemoryMap {
     fn region_at(&self, index: usize) -> Option<BootMemoryRegion>;
 }
 
+impl<const N: usize> BootMemoryMap for [BootMemoryRegion; N] {
+    fn region_count(&self) -> usize {
+        N
+    }
+
+    fn region_at(&self, index: usize) -> Option<BootMemoryRegion> {
+        self.get(index).copied()
+    }
+}
+
+/// Sized borrowed-slice adapter for APIs that accept `&dyn BootMemoryMap`.
+impl BootMemoryMap for &[BootMemoryRegion] {
+    fn region_count(&self) -> usize {
+        self.len()
+    }
+
+    fn region_at(&self, index: usize) -> Option<BootMemoryRegion> {
+        self.get(index).copied()
+    }
+}
+
 impl BootMemoryMap for [BootMemoryRegion] {
     fn region_count(&self) -> usize {
         self.len()
@@ -229,7 +250,7 @@ mod tests {
         tables: FirmwareTables,
         framebuffer: Option<BootFramebuffer>,
     ) -> Result<BootHandoff<'_>, HandoffError> {
-        BootHandoff::new(BootSource::Uefi, regions, offset, tables, framebuffer)
+        BootHandoff::new(BootSource::Uefi, &regions, offset, tables, framebuffer)
     }
 
     #[test]
