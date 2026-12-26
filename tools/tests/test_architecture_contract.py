@@ -37,7 +37,8 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         self.assertIn("mapper.map_physical(bitmap_phys, bitmap_bytes)", frame)
         self.assertIn("pub struct LinearPhysicalMemoryMapper", boot)
         self.assertIn("unsafe impl PhysicalMemoryMapper for LinearPhysicalMemoryMapper", boot)
-        self.assertIn("frame::init(&boot_info.memory_regions, &mapper)", main)
+        self.assertIn("boot::handoff::BootHandoff::new(", main)
+        self.assertIn("frame::init(&handoff, &mapper)", main)
 
     def test_arch_facade_selects_target_implementation(self):
         source = (ROOT / "kernel/src/arch/mod.rs").read_text()
