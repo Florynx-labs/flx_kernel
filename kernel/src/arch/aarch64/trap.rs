@@ -136,7 +136,7 @@ pub struct FaultInfo {
 }
 
 impl FaultInfo {
-    pub const fn from_frame(frame: &TrapFrame) -> Self {
+    pub fn from_frame(frame: &TrapFrame) -> Self {
         let class = ExceptionClass::from(frame.exception_class());
         let iss = frame.esr & 0x01ff_ffff;
         let is_data = matches!(
