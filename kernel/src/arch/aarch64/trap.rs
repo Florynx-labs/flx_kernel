@@ -8,7 +8,7 @@
 //! Adaptation: Florynx Labs, for FLX Kernel.
 //!
 //! This module is deliberately free of privileged instructions so the ABI and decoding rules
-//! can be tested on the host before the assembly entry/return path is wired to it.
+//! can be tested on the host and is consumed directly by the AArch64 entry/return path.
 
 /// Saved AArch64 general-purpose and exception state.
 ///
