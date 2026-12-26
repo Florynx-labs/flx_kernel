@@ -244,13 +244,13 @@ mod tests {
         },
     ];
 
-    fn create(
-        regions: &[BootMemoryRegion],
+    fn create<'a, const N: usize>(
+        regions: &'a [BootMemoryRegion; N],
         offset: Option<u64>,
         tables: FirmwareTables,
         framebuffer: Option<BootFramebuffer>,
-    ) -> Result<BootHandoff<'_>, HandoffError> {
-        BootHandoff::new(BootSource::Uefi, &regions, offset, tables, framebuffer)
+    ) -> Result<BootHandoff<'a>, HandoffError> {
+        BootHandoff::new(BootSource::Uefi, regions, offset, tables, framebuffer)
     }
 
     #[test]
@@ -293,12 +293,14 @@ mod tests {
                 kind: BootMemoryKind::Reserved,
             },
         ];
-        for map in [&unsorted[..], &overlapping[..]] {
-            assert_eq!(
-                create(map, None, FirmwareTables::default(), None).err(),
-                Some(HandoffError::UnsortedOrOverlappingMemoryMap)
-            );
-        }
+        assert_eq!(
+            create(&unsorted, None, FirmwareTables::default(), None).err(),
+            Some(HandoffError::UnsortedOrOverlappingMemoryMap)
+        );
+        assert_eq!(
+            create(&overlapping, None, FirmwareTables::default(), None).err(),
+            Some(HandoffError::UnsortedOrOverlappingMemoryMap)
+        );
     }
 
     #[test]
