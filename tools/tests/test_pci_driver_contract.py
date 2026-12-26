@@ -32,6 +32,14 @@ class PciDriverContractTests(unittest.TestCase):
         self.assertIn("PciCapabilityError::Cycle", PCI)
         self.assertIn("MAX_PCI_CAPABILITIES: usize = 48", PCI)
 
+    def test_large_inventory_is_heap_allocated_not_placed_on_boot_stack(self):
+        self.assertIn("devices: Vec<PciDevice>", PCI)
+        self.assertIn("fn allocate()", PCI)
+        self.assertIn("try_reserve_exact(MAX_DEVICES)", PCI)
+        self.assertIn("DeviceInventory::allocate()", PCI)
+        self.assertIn("return (0, 0, true)", PCI)
+        self.assertNotIn("devices: [PciDevice;", PCI)
+
     def test_scanner_never_writes_config_and_driver_enables_dma_explicitly(self):
         scanner = PCI[PCI.index("pub fn init()"):PCI.index("fn record_device")]
         self.assertNotIn("write_config", scanner)
