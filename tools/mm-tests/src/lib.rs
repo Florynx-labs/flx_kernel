@@ -5,6 +5,8 @@
 #[path = "../../../kernel/src/arch/aarch64/trap.rs"]
 pub mod aarch64_trap;
 
+#[path = "aarch64.rs"]
+pub mod aarch64;
 // Hardware-only operations are intentionally unavailable in the host test harness.
 // The pure page-table helpers can be tested; invoking these methods must fail loudly.
 pub mod arch;
