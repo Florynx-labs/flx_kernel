@@ -52,6 +52,18 @@ pub trait FrameMemoryMap {
     fn region_at(&self, index: usize) -> Option<Self::Region>;
 }
 
+impl<R: FrameMemoryRegion + Copy, const N: usize> FrameMemoryMap for [R; N] {
+    type Region = R;
+
+    fn region_count(&self) -> usize {
+        N
+    }
+
+    fn region_at(&self, index: usize) -> Option<Self::Region> {
+        self.get(index).copied()
+    }
+}
+
 impl<R: FrameMemoryRegion + Copy> FrameMemoryMap for [R] {
     type Region = R;
 
