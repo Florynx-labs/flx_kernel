@@ -12,7 +12,9 @@
 //!
 //! Copyright (c) 2026 Florynx Labs. SPDX-License-Identifier: MIT.
 
-use super::trap::{self, ExceptionClass, TrapFrame};
+use super::trap::{ExceptionClass, TrapFrame};
+#[cfg(test)]
+use super::trap;
 
 pub const SVC_IMMEDIATE: u16 = 0;
 pub const SYS_ABI_VERSION: u64 = 0;
