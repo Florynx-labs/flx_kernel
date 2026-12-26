@@ -24,7 +24,7 @@ pub mod sync {
 
 pub mod drivers {
     pub use crate::pci;
-    #[path = "../../../kernel/src/drivers/ps2_mouse.rs"]
+    #[path = "../../../../kernel/src/drivers/ps2_mouse.rs"]
     pub mod ps2_mouse;
 
     pub mod pic {
