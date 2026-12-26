@@ -13,6 +13,7 @@ pub const PAGE_SIZE: usize = 4096;
 
 /// Host-testable AArch64 exception frame and syndrome ABI.
 pub mod trap;
+pub mod syscall;
 
 #[cfg(target_arch = "aarch64")]
 pub mod context;
