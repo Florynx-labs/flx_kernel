@@ -28,8 +28,7 @@ pub mod sync {
 
 pub mod drivers {
     pub use crate::pci;
-    #[path = "../../../../kernel/src/drivers/ps2_mouse.rs"]
-    pub mod ps2_mouse;
+    pub mod ps2_mouse { include!("../../../kernel/src/drivers/ps2_mouse.rs"); }
 
     pub mod pic {
         pub fn unmask(_irq: u8) {}
@@ -40,16 +39,11 @@ pub mod drivers {
     pub mod local_apic {
         pub fn end_of_interrupt() {}
     }
-    #[path = "../../../kernel/src/drivers/bus.rs"]
-    pub mod bus;
-    #[path = "../../../kernel/src/drivers/framework.rs"]
-    pub mod framework;
-    #[path = "../../../kernel/src/drivers/registry.rs"]
-    pub mod registry;
-    #[path = "../../../kernel/src/drivers/virtio_queue.rs"]
-    pub mod virtio_queue;
-    #[path = "../../../kernel/src/drivers/virtio_pci.rs"]
-    pub mod virtio_pci;
+    pub mod bus { include!("../../../kernel/src/drivers/bus.rs"); }
+    pub mod framework { include!("../../../kernel/src/drivers/framework.rs"); }
+    pub mod registry { include!("../../../kernel/src/drivers/registry.rs"); }
+    pub mod virtio_queue { include!("../../../kernel/src/drivers/virtio_queue.rs"); }
+    pub mod virtio_pci { include!("../../../kernel/src/drivers/virtio_pci.rs"); }
 
     pub mod virtio_block {
         use std::cell::RefCell;
