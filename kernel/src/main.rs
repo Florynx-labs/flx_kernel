@@ -45,8 +45,11 @@ entry_point!(kernel_main, config = &BOOTLOADER_CONFIG);
 
 /// Kernel entry point called by the UEFI bootloader.
 fn kernel_main(boot_info: &'static mut BootInfo) -> ! {
+    #[cfg(not(feature = "userspace-smoke"))]
     let boot_start_tsc = arch::x86_64::cpu::read_tsc();
+    #[cfg(not(feature = "userspace-smoke"))]
     let mut tsc_frequency_hz = arch::x86_64::cpu::tsc_frequency_hz();
+    #[cfg(not(feature = "userspace-smoke"))]
     let mut tsc_frequency_source = "CPUID";
     // 0. Keep local interrupts masked until this kernel has installed its own
     //    exception environment and initialized the matching interrupt controller.
@@ -687,6 +690,7 @@ fn kernel_main(boot_info: &'static mut BootInfo) -> ! {
         spins += 1;
     }
     if drivers::pit::ticks() >= 10 {
+        #[cfg(not(feature = "userspace-smoke"))]
         if tsc_frequency_hz.is_none() {
             let elapsed_pit_ticks = drivers::pit::ticks().saturating_sub(pit_calibration_start);
             if elapsed_pit_ticks != 0 {

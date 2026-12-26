@@ -11,6 +11,8 @@ const MAX_CPUS: usize = 256;
 const MAX_IO_APICS: usize = 8;
 const MAX_OVERRIDES: usize = 16;
 
+use alloc::vec::Vec;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AcpiError {
     ReadFailed,
@@ -19,6 +21,7 @@ pub enum AcpiError {
     MadTNotFound,
     InvalidMadT,
     EntryOverflow,
+    AllocationFailed,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -69,6 +72,9 @@ impl MadtInfo {
 }
 
 /// Reads and validates ACPI tables using a caller-provided physical-memory reader.
+///
+/// The kernel heap must be initialized before this function is called; bounded table buffers
+/// are allocated fallibly on the heap so firmware parsing does not exhaust the boot stack.
 pub fn discover_with(
     rsdp_address: u64,
     mut read: impl FnMut(u64, &mut [u8]) -> bool,
@@ -89,10 +95,15 @@ pub fn discover_with(
         if !(RSDP_V2_LEN..=MAX_TABLE_LEN).contains(&length) {
             return Err(AcpiError::InvalidRsdp);
         }
-        let mut full = [0u8; MAX_TABLE_LEN];
-        if !read(rsdp_address, &mut full[..length])
+        // RSDP v2 extensions are bounded but live on the heap: firmware parsing must not
+        // consume several kilobytes of the small boot stack.
+        let mut full = Vec::new();
+        full.try_reserve_exact(length)
+            .map_err(|_| AcpiError::AllocationFailed)?;
+        full.resize(length, 0);
+        if !read(rsdp_address, &mut full)
             || &full[..8] != b"RSD PTR "
-            || !checksum_ok(&full[..length])
+            || !checksum_ok(&full)
         {
             return Err(AcpiError::InvalidRsdp);
         }
@@ -136,31 +147,37 @@ pub fn discover_with(
 }
 
 struct Sdt {
-    bytes: [u8; MAX_TABLE_LEN],
+    bytes: Vec<u8>,
     length: usize,
     signature: [u8; 4],
 }
 
 fn read_sdt(address: u64, read: &mut impl FnMut(u64, &mut [u8]) -> bool) -> Result<Sdt, AcpiError> {
-    let mut table = Sdt {
-        bytes: [0; MAX_TABLE_LEN],
-        length: 0,
-        signature: [0; 4],
-    };
-    if !read(address, &mut table.bytes[..SDT_HEADER_LEN]) {
+    // Keep large ACPI tables off the boot stack. The caller reaches this parser only after
+    // the kernel heap has been initialized; allocation failure is returned, never panicked.
+    let mut bytes = Vec::new();
+    bytes
+        .try_reserve_exact(MAX_TABLE_LEN)
+        .map_err(|_| AcpiError::AllocationFailed)?;
+    bytes.resize(MAX_TABLE_LEN, 0);
+
+    if !read(address, &mut bytes[..SDT_HEADER_LEN]) {
         return Err(AcpiError::ReadFailed);
     }
-    table.signature.copy_from_slice(&table.bytes[..4]);
-    table.length = le_u32(&table.bytes[4..8]) as usize;
-    if !(SDT_HEADER_LEN..=MAX_TABLE_LEN).contains(&table.length) {
+    let mut signature = [0u8; 4];
+    signature.copy_from_slice(&bytes[..4]);
+    let length = le_u32(&bytes[4..8]) as usize;
+    if !(SDT_HEADER_LEN..=MAX_TABLE_LEN).contains(&length) {
         return Err(AcpiError::InvalidRootTable);
     }
-    if !read(address, &mut table.bytes[..table.length])
-        || !checksum_ok(&table.bytes[..table.length])
-    {
+    if !read(address, &mut bytes[..length]) || !checksum_ok(&bytes[..length]) {
         return Err(AcpiError::InvalidRootTable);
     }
-    Ok(table)
+    Ok(Sdt {
+        bytes,
+        length,
+        signature,
+    })
 }
 
 fn parse_madt(bytes: &[u8]) -> Result<MadtInfo, AcpiError> {
@@ -342,4 +359,59 @@ mod tests {
         table[4] = 73;
         assert_eq!(parse_madt(&table), Err(AcpiError::InvalidMadT));
     }
+    fn set_checksum(bytes: &mut [u8], checksum_offset: usize) {
+        bytes[checksum_offset] = 0;
+        let sum = bytes.iter().fold(0u8, |sum, byte| sum.wrapping_add(*byte));
+        bytes[checksum_offset] = 0u8.wrapping_sub(sum);
+    }
+
+    #[test]
+    fn discovers_acpi_v2_tables_with_heap_backed_sdt_buffers() {
+        let mut rsdp = [0u8; 36];
+        rsdp[..8].copy_from_slice(b"RSD PTR ");
+        rsdp[15] = 2;
+        rsdp[20..24].copy_from_slice(&36u32.to_le_bytes());
+        rsdp[24..32].copy_from_slice(&0x1000u64.to_le_bytes());
+        set_checksum(&mut rsdp[..20], 8);
+        set_checksum(&mut rsdp, 32);
+
+        let mut xsdt = [0u8; 44];
+        xsdt[..4].copy_from_slice(b"XSDT");
+        xsdt[4..8].copy_from_slice(&44u32.to_le_bytes());
+        xsdt[8] = 1;
+        xsdt[36..44].copy_from_slice(&0x2000u64.to_le_bytes());
+        set_checksum(&mut xsdt, 9);
+
+        let mut madt = [0u8; 74];
+        madt[..4].copy_from_slice(b"APIC");
+        madt[4..8].copy_from_slice(&74u32.to_le_bytes());
+        madt[8] = 1;
+        madt[36..40].copy_from_slice(&0xfee0_0000u32.to_le_bytes());
+        madt[44..52].copy_from_slice(&[0, 8, 2, 0x34, 1, 0, 0, 0]);
+        madt[52..64].copy_from_slice(&[1, 12, 3, 0, 0, 0, 0xc0, 0xfe, 0, 0, 0, 0]);
+        madt[64..74].copy_from_slice(&[2, 10, 0, 0, 2, 0, 0, 0, 0, 0]);
+        set_checksum(&mut madt, 9);
+
+        let mut read = |address: u64, output: &mut [u8]| {
+            let source: &[u8] = match address {
+                0x1000 => &xsdt,
+                0x2000 => &madt,
+                0x3000 => &rsdp,
+                _ => return false,
+            };
+            if output.len() > source.len() {
+                return false;
+            }
+            output.copy_from_slice(&source[..output.len()]);
+            true
+        };
+
+        let info = super::discover_with(0x3000, &mut read).expect("valid ACPI v2 tables");
+        assert_eq!(info.local_apic_address, 0xfee0_0000);
+        assert_eq!(info.cpu_count, 1);
+        assert_eq!(info.cpu_apic_ids[0], 0x34);
+        assert_eq!(info.io_apics[0].address, 0xfec0_0000);
+        assert_eq!(info.irq_overrides[0].gsi, 2);
+    }
+
 }

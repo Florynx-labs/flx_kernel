@@ -64,7 +64,7 @@ class PhysicalFrameAllocatorContractTests(unittest.TestCase):
         self.assertGreater(count_update, used_clear)
 
     def test_metadata_reserves_space_for_both_bitmaps(self):
-        body = function_body(SOURCE, "unsafe fn new<R: FrameMemoryRegion, M: PhysicalMemoryMapper>(")
+        body = function_body(SOURCE, "unsafe fn new<RM: FrameMemoryMap + ?Sized, M: PhysicalMemoryMapper>(")
         self.assertRegex(body, r"checked_mul\(16\)")
         self.assertIn("allocated_ptr", body)
         self.assertIn("mapper.map_physical(bitmap_phys, bitmap_bytes)", body)
@@ -75,7 +75,7 @@ class PhysicalFrameAllocatorContractTests(unittest.TestCase):
 
 
     def test_global_init_receives_a_mapper_not_a_virtual_offset(self):
-        body = function_body(SOURCE, "pub unsafe fn init<R: FrameMemoryRegion, M: PhysicalMemoryMapper>(")
+        body = function_body(SOURCE, "pub unsafe fn init<RM: FrameMemoryMap + ?Sized, M: PhysicalMemoryMapper>(")
         self.assertIn("mapper: &M", SOURCE)
         self.assertIn("BitmapFrameAllocator::new(regions, mapper)", body)
 

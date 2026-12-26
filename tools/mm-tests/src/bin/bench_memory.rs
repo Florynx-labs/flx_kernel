@@ -21,6 +21,7 @@ const BACKING_BYTES: usize = 32 * 1024 * 1024;
 #[repr(align(4096))]
 struct AlignedBacking([u8; BACKING_BYTES]);
 
+#[derive(Clone, Copy)]
 struct Region {
     start: u64,
     end: u64,

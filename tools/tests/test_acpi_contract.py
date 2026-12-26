@@ -12,7 +12,11 @@ BOOT = (ROOT / "tools/ci/check_boot.sh").read_text(encoding="utf-8")
 class AcpiContractTests(unittest.TestCase):
     def test_parser_checks_checksums_and_bounded_table_lengths(self):
         self.assertIn("checksum_ok(&rsdp[..RSDP_V1_LEN])", ACPI)
-        self.assertIn("checksum_ok(&full[..length])", ACPI)
+        self.assertIn("checksum_ok(&full)", ACPI)
+        self.assertIn("checksum_ok(&bytes[..length])", ACPI)
+        self.assertIn("try_reserve_exact(length)", ACPI)
+        self.assertIn("try_reserve_exact(MAX_TABLE_LEN)", ACPI)
+        self.assertIn("AcpiError::AllocationFailed", ACPI)
         self.assertIn("MAX_TABLE_LEN: usize = 4096", ACPI)
         self.assertIn("length < 2 || length > bytes.len() - cursor", ACPI)
 

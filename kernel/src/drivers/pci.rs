@@ -3,6 +3,8 @@
 //! This discovers PCI functions for later driver binding. It does not enable bus mastering,
 //! assign BARs, configure MSI, or claim that any discovered device has a working driver.
 
+use alloc::vec::Vec;
+
 use crate::arch::x86_64::port::Port;
 use crate::sync::Spinlock;
 
@@ -291,9 +293,9 @@ impl PciDevice {
     }
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 struct DeviceInventory {
-    devices: [PciDevice; MAX_DEVICES],
+    devices: Vec<PciDevice>,
     count: usize,
     buses_scanned: usize,
     overflow: bool,
@@ -301,24 +303,23 @@ struct DeviceInventory {
 
 impl DeviceInventory {
     const EMPTY: Self = Self {
-        devices: [PciDevice {
-            bus: 0,
-            device: 0,
-            function: 0,
-            vendor_id: 0,
-            device_id: 0,
-            class_code: 0,
-            subclass: 0,
-            programming_interface: 0,
-            header_type: 0,
-            bars: [0; MAX_BARS],
-            capabilities: PciCapabilityList::EMPTY,
-            capability_error: None,
-        }; MAX_DEVICES],
+        devices: Vec::new(),
         count: 0,
         buses_scanned: 0,
         overflow: false,
     };
+
+    fn allocate() -> Result<Self, alloc::collections::TryReserveError> {
+        let mut devices = Vec::new();
+        devices.try_reserve_exact(MAX_DEVICES)?;
+        devices.resize(MAX_DEVICES, PciDevice::default());
+        Ok(Self {
+            devices,
+            count: 0,
+            buses_scanned: 0,
+            overflow: false,
+        })
+    }
 }
 
 static CONFIG_LOCK: Spinlock<()> = Spinlock::new(());
@@ -418,7 +419,11 @@ fn read_device(bus: u8, device: u8, function: u8) -> Option<PciDevice> {
 /// PCI-to-PCI bridges contribute their secondary bus to the traversal. Unknown or absent
 /// functions are skipped; inventory overflow is reported while the scan continues.
 pub fn init() -> (usize, usize, bool) {
-    let mut inventory = DeviceInventory::EMPTY;
+    // The fixed inventory is sizeable because each device carries a bounded capability list.
+    // Allocate it after heap initialization rather than consuming the small boot stack.
+    let Ok(mut inventory) = DeviceInventory::allocate() else {
+        return (0, 0, true);
+    };
     let mut pending = [0u8; MAX_BUSES];
     let mut queued = [false; MAX_BUSES];
     let mut pending_len = 1usize;
@@ -462,7 +467,7 @@ pub fn init() -> (usize, usize, bool) {
 }
 
 fn record_device(inventory: &mut DeviceInventory, device: PciDevice) {
-    if inventory.count < MAX_DEVICES {
+    if inventory.count < MAX_DEVICES && inventory.count < inventory.devices.len() {
         inventory.devices[inventory.count] = device;
         inventory.count += 1;
     } else {

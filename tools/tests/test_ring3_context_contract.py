@@ -20,7 +20,7 @@ class Ring3ContextContractTests(unittest.TestCase):
     def test_user_transition_enables_serial_only_diagnostics(self):
         self.assertIn("crate::logging::set_serial_only();", PROCESS)
         self.assertIn("pub fn set_serial_only()", LOGGING)
-        self.assertIn("if serial_only() { return; }", LOGGING)
+        self.assertRegex(LOGGING, r"if serial_only\(\)\s*\{\s*return;\s*\}")
         self.assertIn("if !serial_only {", PANIC)
 
 

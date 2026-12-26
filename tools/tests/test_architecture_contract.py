@@ -37,7 +37,8 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         self.assertIn("mapper.map_physical(bitmap_phys, bitmap_bytes)", frame)
         self.assertIn("pub struct LinearPhysicalMemoryMapper", boot)
         self.assertIn("unsafe impl PhysicalMemoryMapper for LinearPhysicalMemoryMapper", boot)
-        self.assertIn("frame::init(&boot_info.memory_regions, &mapper)", main)
+        self.assertIn("boot::handoff::BootHandoff::new(", main)
+        self.assertIn("frame::init(&handoff, &mapper)", main)
 
     def test_arch_facade_selects_target_implementation(self):
         source = (ROOT / "kernel/src/arch/mod.rs").read_text()
@@ -55,7 +56,16 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         self.assertIn("__flx_aarch64_irq_entry", source)
         self.assertIn("__flx_aarch64_fiq_entry", source)
         self.assertIn("__flx_aarch64_serror_entry", source)
+        self.assertIn("vector_entry __flx_aarch64_unsupported_entry", source)
+        self.assertIn("__flx_aarch64_unsupported_entry:", source)
         self.assertIn("stp x28, x29", source)
+        self.assertIn("save_trap_frame", source)
+        self.assertIn("restore_trap_frame", source)
+        self.assertIn("sub sp, sp, #288", source)
+        self.assertIn("[sp, #248]", source)
+        self.assertIn("[sp, #256]", source)
+        self.assertIn("[sp, #272]", source)
+        self.assertIn("stp x12, x13, [sp, #272]", source)
         self.assertIn("eret", source)
 
     def test_aarch64_timer_and_gic_use_real_irq_path(self):
@@ -81,9 +91,24 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         self.assertIn("CNTFRQ_EL0", timer)
         self.assertIn("__flx_aarch64_irq_dispatch", exceptions)
         self.assertIn("super::timer::handle_interrupt(interrupt_id)", exceptions)
-        self.assertIn("mask_irq_on_exception_return()", exceptions)
+        self.assertIn("mask_irq_on_exception_return(frame)", exceptions)
         self.assertIn("msr SPSR_EL1", exceptions)
 
+
+    def test_aarch64_el0_syscall_abi_is_wired_and_pointer_free(self):
+        syscall = (ROOT / "kernel/src/arch/aarch64/syscall.rs").read_text()
+        exceptions = (ROOT / "kernel/src/arch/aarch64/exceptions.rs").read_text()
+        harness = (ROOT / "tools/mm-tests/src/aarch64.rs").read_text()
+        self.assertIn("pub const SYS_ABI_VERSION", syscall)
+        self.assertIn("pub const SYS_PAGE_SIZE", syscall)
+        self.assertIn("pub const SYS_ARCH_ID", syscall)
+        self.assertIn("frame.x[8]", syscall)
+        self.assertIn("frame.set_return_value(result)", syscall)
+        self.assertIn("if !frame.is_from_user()", syscall)
+        self.assertIn("super::syscall::dispatch(frame)", exceptions)
+        self.assertIn("pub mod syscall", harness)
+        self.assertNotIn("from_raw_parts", syscall)
+        self.assertNotIn("copy_from_user", syscall)
 
     def test_aarch64_timer_smoke_uses_counter_bounded_wait(self):
         source = (ROOT / "tools/aarch64-uefi-smoke/src/main.rs").read_text()
