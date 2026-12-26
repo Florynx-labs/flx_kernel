@@ -57,6 +57,13 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         self.assertIn("__flx_aarch64_fiq_entry", source)
         self.assertIn("__flx_aarch64_serror_entry", source)
         self.assertIn("stp x28, x29", source)
+        self.assertIn("save_trap_frame", source)
+        self.assertIn("restore_trap_frame", source)
+        self.assertIn("sub sp, sp, #288", source)
+        self.assertIn("[sp, #248]", source)
+        self.assertIn("[sp, #256]", source)
+        self.assertIn("[sp, #272]", source)
+        self.assertIn("[sp, #280]", source)
         self.assertIn("eret", source)
 
     def test_aarch64_timer_and_gic_use_real_irq_path(self):
@@ -82,7 +89,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         self.assertIn("CNTFRQ_EL0", timer)
         self.assertIn("__flx_aarch64_irq_dispatch", exceptions)
         self.assertIn("super::timer::handle_interrupt(interrupt_id)", exceptions)
-        self.assertIn("mask_irq_on_exception_return()", exceptions)
+        self.assertIn("mask_irq_on_exception_return(frame)", exceptions)
         self.assertIn("msr SPSR_EL1", exceptions)
 
 
