@@ -72,6 +72,9 @@ impl MadtInfo {
 }
 
 /// Reads and validates ACPI tables using a caller-provided physical-memory reader.
+///
+/// The kernel heap must be initialized before this function is called; bounded table buffers
+/// are allocated fallibly on the heap so firmware parsing does not exhaust the boot stack.
 pub fn discover_with(
     rsdp_address: u64,
     mut read: impl FnMut(u64, &mut [u8]) -> bool,
@@ -356,4 +359,59 @@ mod tests {
         table[4] = 73;
         assert_eq!(parse_madt(&table), Err(AcpiError::InvalidMadT));
     }
+    fn set_checksum(bytes: &mut [u8], checksum_offset: usize) {
+        bytes[checksum_offset] = 0;
+        let sum = bytes.iter().fold(0u8, |sum, byte| sum.wrapping_add(*byte));
+        bytes[checksum_offset] = 0u8.wrapping_sub(sum);
+    }
+
+    #[test]
+    fn discovers_acpi_v2_tables_with_heap_backed_sdt_buffers() {
+        let mut rsdp = [0u8; 36];
+        rsdp[..8].copy_from_slice(b"RSD PTR ");
+        rsdp[15] = 2;
+        rsdp[20..24].copy_from_slice(&36u32.to_le_bytes());
+        rsdp[24..32].copy_from_slice(&0x1000u64.to_le_bytes());
+        set_checksum(&mut rsdp[..20], 8);
+        set_checksum(&mut rsdp, 32);
+
+        let mut xsdt = [0u8; 44];
+        xsdt[..4].copy_from_slice(b"XSDT");
+        xsdt[4..8].copy_from_slice(&44u32.to_le_bytes());
+        xsdt[8] = 1;
+        xsdt[36..44].copy_from_slice(&0x2000u64.to_le_bytes());
+        set_checksum(&mut xsdt, 9);
+
+        let mut madt = [0u8; 74];
+        madt[..4].copy_from_slice(b"APIC");
+        madt[4..8].copy_from_slice(&74u32.to_le_bytes());
+        madt[8] = 1;
+        madt[36..40].copy_from_slice(&0xfee0_0000u32.to_le_bytes());
+        madt[44..52].copy_from_slice(&[0, 8, 2, 0x34, 1, 0, 0, 0]);
+        madt[52..64].copy_from_slice(&[1, 12, 3, 0, 0, 0, 0xc0, 0xfe, 0, 0, 0, 0]);
+        madt[64..74].copy_from_slice(&[2, 10, 0, 0, 2, 0, 0, 0, 0, 0]);
+        set_checksum(&mut madt, 9);
+
+        let mut read = |address: u64, output: &mut [u8]| {
+            let source: &[u8] = match address {
+                0x1000 => &xsdt,
+                0x2000 => &madt,
+                0x3000 => &rsdp,
+                _ => return false,
+            };
+            if output.len() > source.len() {
+                return false;
+            }
+            output.copy_from_slice(&source[..output.len()]);
+            true
+        };
+
+        let info = super::discover_with(0x3000, &mut read).expect("valid ACPI v2 tables");
+        assert_eq!(info.local_apic_address, 0xfee0_0000);
+        assert_eq!(info.cpu_count, 1);
+        assert_eq!(info.cpu_apic_ids[0], 0x34);
+        assert_eq!(info.io_apics[0].address, 0xfec0_0000);
+        assert_eq!(info.irq_overrides[0].gsi, 2);
+    }
+
 }
