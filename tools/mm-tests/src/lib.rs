@@ -30,6 +30,10 @@ pub mod fat16;
 #[path = "../../../kernel/src/boot/dtb.rs"]
 pub mod dtb;
 
+// Run the production firmware handoff validation on the host without privileged hardware.
+#[path = "../../../kernel/src/boot/handoff.rs"]
+pub mod boot_handoff;
+
 #[cfg(test)]
 mod fat16_integration_tests {
     use crate::drivers::virtio_block::install_test_disk;
